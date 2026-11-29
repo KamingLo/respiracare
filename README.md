@@ -1,5 +1,5 @@
 
-**RespiraCare** *(layanan backend: RespiraWatch)* adalah **Platform WebGIS Pemantauan Kualitas Udara & Peringatan Dini Penyakit Lingkungan** yang berfokus pada **ISPA (Infeksi Saluran Pernapasan Akut)** dan **Diare**. Platform ini menggabungkan pelaporan gejala warga secara *bottom-up* dengan data telemetri lingkungan dan satelit secara *top-down*, deteksi klaster spasial-temporal, serta triase berbasis Generative AI untuk membantu masyarakat tetap waspada dan memudahkan petugas Puskesmas bertindak sebelum terjadi lonjakan kasus.
+**RespiraCare** adalah **Platform WebGIS Pemantauan Kualitas Udara & Peringatan Dini Penyakit Lingkungan** yang berfokus pada **ISPA (Infeksi Saluran Pernapasan Akut)** dan **Diare**. Platform ini menggabungkan pelaporan gejala warga secara *bottom-up* dengan data telemetri lingkungan dan satelit secara *top-down*, deteksi klaster spasial-temporal, serta triase berbasis Generative AI untuk membantu masyarakat tetap waspada dan memudahkan petugas Puskesmas bertindak sebelum terjadi lonjakan kasus.
 
 ---
 
