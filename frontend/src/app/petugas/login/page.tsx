@@ -7,20 +7,44 @@ import { Logo } from "@/components/logo";
 import { Screen, ScreenHeader } from "@/components/screen";
 import { signInOfficer } from "@/lib/officer-session";
 
+
+const FIELD_WRAP =
+  "flex h-14 items-center gap-3 rounded-2xl border-2 border-line bg-surface px-4 " +
+  "transition-[border-color,box-shadow] duration-200 " +
+  "focus-within:border-brand focus-within:bg-white focus-within:ring-4 focus-within:ring-brand/20";
+
+const FIELD_INPUT =
+  "t-tile h-full w-full appearance-none rounded-none border-0 bg-transparent p-0 shadow-none " +
+  "outline-none focus:outline-none focus-visible:outline-none focus:ring-0 " +
+  "placeholder:font-medium placeholder:text-ink-soft/60";
+
 export default function LoginPetugas() {
   const router = useRouter();
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
   const [error, setError] = useState("");
 
   function onSubmit(e: FormEvent<HTMLFormElement>) {
-    e.preventDefault();
-    const f = new FormData(e.currentTarget);
-    const email = String(f.get("email") ?? "").trim();
-    const password = String(f.get("password") ?? "");
-    if (!/^\S+@\S+\.\S+$/.test(email)) return setError("Isi email Puskesmas dengan format yang benar.");
-    if (password.length < 6) return setError("Kata sandi minimal 6 karakter.");
-    signInOfficer(email);
-    router.replace("/petugas");
+  e.preventDefault();
+
+  const mail = email.trim();
+
+  if (!/^\S+@\S+\.\S+$/.test(mail)) {
+    return setError("Isi email Puskesmas dengan format yang benar.");
   }
+
+  if (password.length < 6) {
+    return setError("Kata sandi minimal 6 karakter.");
+  }
+
+  const result = signInOfficer(mail, password);
+
+  if (!result.ok) {
+    return setError(result.error);
+  }
+
+  router.replace("/petugas");
+}
 
   return (
     <Screen size="form" className="lg:grid lg:grid-cols-2 lg:content-start lg:gap-x-8 lg:gap-y-6">
@@ -48,7 +72,7 @@ export default function LoginPetugas() {
           <label htmlFor="email" className="t-chip">
             Email Puskesmas
           </label>
-          <div className="flex h-14 items-center gap-3 rounded-2xl border border-line bg-surface px-4 focus-within:border-brand">
+          <div className={FIELD_WRAP}>
             <Mail size={20} className="shrink-0 text-brand" aria-hidden="true" />
             <input
               id="email"
@@ -56,15 +80,17 @@ export default function LoginPetugas() {
               type="email"
               autoComplete="username"
               placeholder="nama.pkm@banjarmasin.go.id"
-              className="t-tile h-full w-full bg-transparent outline-none placeholder:font-medium placeholder:text-ink-soft/60"
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              className={FIELD_INPUT}
             />
           </div>
         </div>
         <div className="flex flex-col gap-2">
-          <label htmlFor="password" className="t-label">
+          <label htmlFor="password" className="t-chip">
             Kata Sandi
           </label>
-          <div className="flex h-14 items-center gap-3 rounded-2xl border border-line bg-surface px-4 focus-within:border-brand">
+          <div className={FIELD_WRAP}>
             <Lock size={20} className="shrink-0 text-brand" aria-hidden="true" />
             <input
               id="password"
@@ -72,7 +98,9 @@ export default function LoginPetugas() {
               type="password"
               autoComplete="current-password"
               placeholder="••••••••••••"
-              className="t-tile h-full w-full bg-transparent outline-none placeholder:font-medium placeholder:text-ink-soft/60"
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              className={FIELD_INPUT}
             />
           </div>
         </div>
@@ -81,6 +109,7 @@ export default function LoginPetugas() {
             {error}
           </p>
         )}
+
         <div className="rounded-2xl bg-mint p-4">
           <p className="t-chip text-brand-deep">Khusus Tim Surveilans Puskesmas</p>
           <p className="t-label mt-0.5 text-ink-soft">Kendala akun? Hubungi Admin Dinkes Kota Banjarmasin.</p>

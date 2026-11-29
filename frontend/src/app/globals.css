@@ -42,7 +42,6 @@
   }
 }
 
-/* Type scale taken from the Figma text styles */
 @utility t-big {
   font-size: 56px;
   line-height: 56px;
@@ -202,6 +201,13 @@ body {
   outline: 3px solid var(--color-lung);
   outline-offset: 2px;
   border-radius: 12px;
+}
+
+input:focus-visible,
+textarea:focus-visible,
+select:focus-visible {
+  outline: none;
+  border-radius: 0;
 }
 
 button,

@@ -12,7 +12,7 @@ const TABS: { id: TabId; href: string; label: string; Icon: typeof MapPin }[] = 
   { id: "peta", href: "/peta", label: "Peta", Icon: MapPin },
   { id: "lapor", href: "/lapor", label: "Lapor", Icon: FileText },
   { id: "klinik", href: "/klinik", label: "Klinik", Icon: Home },
-  { id: "petugas", href: "/petugas", label: "Petugas", Icon: User },
+  { id: "petugas", href: "/petugas/login", label: "Petugas", Icon: User },
 ];
 
 export function BottomTabs({ active, children }: { active: TabId; children?: ReactNode }) {
