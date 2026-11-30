@@ -2,6 +2,7 @@
 
 import { createContext, useCallback, useContext, useMemo, useState, type ReactNode } from "react";
 import type { Disease } from "./data";
+import type { Severity } from "./live";
 import type { AgeGroup, SymptomId } from "./symptoms";
 
 export interface ReportDraft {
@@ -10,25 +11,26 @@ export interface ReportDraft {
   count: number;
   kelurahanId: string;
   locationMode: "gps" | "manual";
+  coords: { lat: number; lng: number } | null;
   story: string;
-  /** chosen by hand on the form */
   manual: SymptomId[];
-  /** picked up from the story by the classifier */
   ai: SymptomId[];
-  /** final selection on the confirmation screen */
   confirmed: SymptomId[];
+  severity: Severity;
 }
 
 const INITIAL: ReportDraft = {
   disease: "ispa",
   ageGroup: "balita",
   count: 2,
-  kelurahanId: "kelayan-selatan",
+  kelurahanId: "",
   locationMode: "gps",
+  coords: null,
   story: "",
   manual: [],
   ai: [],
   confirmed: [],
+  severity: "sedang",
 };
 
 interface Ctx {

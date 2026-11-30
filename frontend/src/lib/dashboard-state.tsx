@@ -1,8 +1,11 @@
 "use client";
 
-import { createContext, useCallback, useContext, useMemo, useState, type ReactNode } from "react";
-import { CLUSTERS, DISEASE_LABEL, LEVEL_STYLE, type Cluster } from "@/lib/data";
-import type { Officer } from "@/lib/officer-session";
+import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
+import { ApiError } from "@/lib/api";
+import { getStage, setClusterStage, useStageVersion } from "@/lib/cluster-stage";
+import { DISEASE_LABEL, LEVEL_STYLE, type Cluster } from "@/lib/data";
+import { EMPTY_CLUSTER, fetchClusters } from "@/lib/live";
+import { signOutOfficer, type Officer } from "@/lib/officer-session";
 
 export type Status = "baru" | "dipantau" | "verifikasi" | "selesai";
 
@@ -13,21 +16,13 @@ export const STATUS: { id: Status; label: string; cls: string }[] = [
   { id: "selesai", label: "Selesai", cls: "bg-surface text-ink-soft" },
 ];
 
+const STAGE_IDS: Status[] = ["baru", "dipantau", "verifikasi", "selesai"];
+
 export type DiseaseFilter = "semua" | Cluster["disease"];
-
-const STATUS_KEY = "respiracare:cluster-status";
-
-function loadStatuses(): Record<string, Status> {
-  try {
-    const raw = localStorage.getItem(STATUS_KEY);
-    return raw ? JSON.parse(raw) : {};
-  } catch {
-    return {};
-  }
-}
 
 interface DashboardValue {
   officer: Officer;
+  clusters: Cluster[];
   filter: DiseaseFilter;
   setFilter: (f: DiseaseFilter) => void;
   diseases: Cluster["disease"][];
@@ -49,32 +44,67 @@ export function useDashboard(): DashboardValue {
 }
 
 export function DashboardProvider({ officer, children }: { officer: Officer; children: ReactNode }) {
-  const [statuses, setStatuses] = useState<Record<string, Status>>(loadStatuses);
+  useStageVersion();
+
+  const [clusters, setClusters] = useState<Cluster[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
   const [filter, setFilter] = useState<DiseaseFilter>("semua");
-  const [activeId, setActiveId] = useState(CLUSTERS[0].id);
+  const [activeId, setActiveId] = useState("");
 
-  const diseases = useMemo(() => Array.from(new Set(CLUSTERS.map((c) => c.disease))), []);
-  const visible = useMemo(() => (filter === "semua" ? CLUSTERS : CLUSTERS.filter((c) => c.disease === filter)), [filter]);
-  const active = visible.find((c) => c.id === activeId) ?? visible[0] ?? CLUSTERS[0];
+  const load = useCallback(() => {
+    fetchClusters()
+      .then((list) => {
+        setClusters(list);
+        setError(null);
+      })
+      .catch((e: unknown) => {
+        if (e instanceof ApiError && e.status === 401) {
+          signOutOfficer();
+          return;
+        }
+        setError(e instanceof Error ? e.message : "Gagal memuat klaster.");
+      });
+  }, []);
 
-  const statusOf = useCallback((id: string): Status => statuses[id] ?? "baru", [statuses]);
+  useEffect(() => {
+    load();
+    const t = setInterval(load, 60_000);
+    return () => clearInterval(t);
+  }, [load]);
 
-  const setStatus = useCallback(
-    (id: string, s: Status) => {
-      const next = { ...statuses, [id]: s };
-      setStatuses(next);
-      try {
-        localStorage.setItem(STATUS_KEY, JSON.stringify(next));
-      } catch {}
-    },
-    [statuses],
-  );
+  const all = useMemo(() => clusters ?? [], [clusters]);
+  const diseases = useMemo(() => Array.from(new Set(all.map((c) => c.disease))), [all]);
+  const visible = useMemo(() => (filter === "semua" ? all : all.filter((c) => c.disease === filter)), [all, filter]);
+  const active = visible.find((c) => c.id === activeId) ?? visible[0] ?? all[0] ?? EMPTY_CLUSTER;
 
-  const newCount = CLUSTERS.filter((c) => statusOf(c.id) === "baru").length;
+  if (!clusters) {
+    if (error) {
+      return (
+        <div className="grid min-h-dvh place-items-center p-8 text-center">
+          <div>
+            <p className="t-section">Gagal memuat klaster</p>
+            <p className="t-body mt-1 text-ink-soft">{error}</p>
+            <button type="button" onClick={load} className="t-chip mt-4 h-11 rounded-2xl bg-brand px-5 text-white">
+              Coba lagi
+            </button>
+          </div>
+        </div>
+      );
+    }
+    return <div className="grid min-h-dvh place-items-center" aria-busy="true" />;
+  }
 
-  const exportCsv = useCallback(() => {
+  const stageOf = (id: string) => getStage(id, all.find((c) => c.id === id)?.stage ?? 0);
+  const statusOf = (id: string): Status => STAGE_IDS[stageOf(id)] ?? "baru";
+  const setStatus = (id: string, s: Status) => {
+    void setClusterStage(id, STAGE_IDS.indexOf(s), stageOf(id));
+  };
+
+  const newCount = all.filter((c) => statusOf(c.id) === "baru").length;
+
+  const exportCsv = () => {
     const header = ["ID", "Klaster", "Penyakit", "Jumlah Laporan", "Level", "AQI", "Status"];
-    const rows = CLUSTERS.map((c) => [
+    const rows = all.map((c) => [
       c.id,
       c.name,
       DISEASE_LABEL[c.disease],
@@ -91,10 +121,11 @@ export function DashboardProvider({ officer, children }: { officer: Officer; chi
     a.download = `klaster-respiracare-${new Date().toISOString().slice(0, 10)}.csv`;
     a.click();
     URL.revokeObjectURL(url);
-  }, [statusOf]);
+  };
 
   const value: DashboardValue = {
     officer,
+    clusters: all,
     filter,
     setFilter,
     diseases,

@@ -1,37 +1,109 @@
-const API = process.env.NEXT_PUBLIC_API_URL;
-const USE_MOCK = process.env.NEXT_PUBLIC_USE_MOCK === "true";
+const API = (process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:4000/api").replace(/\/$/, "");
 
-const MOCK_OFFICER = {
-  id: "mock-1",
-  name: "Admin Utama RespiraWatch",
-  email: "admin@respirawatch.id",
-  role: "admin",
-};
+export const TOKEN_KEY = "respiracare.token";
+const DEVICE_KEY = "respiracare.device";
 
-export async function login(email: string, password: string) {
-  if (USE_MOCK) {
-    if (email !== MOCK_OFFICER.email || password !== "Password123!") {
-      throw new Error("Kredensial tidak valid.");
-    }
-    localStorage.setItem("token", "mock-token");
-    return MOCK_OFFICER;
+export class ApiError extends Error {
+  status: number;
+  constructor(message: string, status: number) {
+    super(message);
+    this.name = "ApiError";
+    this.status = status;
   }
-
-  const res = await fetch(`${API}/auth/login`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ email, password }),
-  });
-  const json = await res.json();
-  if (!res.ok) throw new Error(json.message);
-  localStorage.setItem("token", json.data.token);
-  return json.data.officer;
 }
 
-export async function authFetch(path: string, init: RequestInit = {}) {
-  const token = localStorage.getItem("token");
-  return fetch(`${API}${path}`, {
-    ...init,
-    headers: { ...init.headers, Authorization: `Bearer ${token}` },
-  });
+export function getToken(): string | null {
+  try {
+    return sessionStorage.getItem(TOKEN_KEY);
+  } catch {
+    return null;
+  }
+}
+
+export function setToken(token: string) {
+  try {
+    sessionStorage.setItem(TOKEN_KEY, token);
+  } catch {}
+}
+
+export function clearToken() {
+  try {
+    sessionStorage.removeItem(TOKEN_KEY);
+  } catch {}
+}
+
+export function getDeviceHash(): string {
+  try {
+    let v = localStorage.getItem(DEVICE_KEY);
+    if (!v) {
+      v = `dev-${crypto.randomUUID()}`;
+      localStorage.setItem(DEVICE_KEY, v);
+    }
+    return v;
+  } catch {
+    return `dev-${Date.now().toString(36)}`;
+  }
+}
+
+interface Envelope<T> {
+  success?: boolean;
+  message?: string;
+  data?: T;
+}
+
+async function request<T>(path: string, init: RequestInit = {}, auth = false): Promise<T> {
+  const headers = new Headers(init.headers);
+  if (init.body && !headers.has("Content-Type")) headers.set("Content-Type", "application/json");
+  if (auth) {
+    const token = getToken();
+    if (token) headers.set("Authorization", `Bearer ${token}`);
+  }
+
+  let res: Response;
+  try {
+    res = await fetch(`${API}${path}`, { ...init, headers });
+  } catch {
+    throw new ApiError("Tidak dapat terhubung ke server.", 0);
+  }
+
+  let json: Envelope<T> | null = null;
+  try {
+    json = (await res.json()) as Envelope<T>;
+  } catch {
+    json = null;
+  }
+
+  if (!res.ok || json?.success === false) {
+    throw new ApiError(json?.message ?? `Permintaan gagal (${res.status}).`, res.status);
+  }
+  return json?.data as T;
+}
+
+export const apiGet = <T>(path: string, auth = false) => request<T>(path, {}, auth);
+
+export const apiPost = <T>(path: string, body: unknown, auth = false) =>
+  request<T>(path, { method: "POST", body: JSON.stringify(body) }, auth);
+
+export const apiPatch = <T>(path: string, body: unknown, auth = false) =>
+  request<T>(path, { method: "PATCH", body: JSON.stringify(body) }, auth);
+
+export async function apiDownload(path: string, filename: string, auth = false) {
+  const headers = new Headers();
+  if (auth) {
+    const token = getToken();
+    if (token) headers.set("Authorization", `Bearer ${token}`);
+  }
+  let res: Response;
+  try {
+    res = await fetch(`${API}${path}`, { headers });
+  } catch {
+    throw new ApiError("Tidak dapat terhubung ke server.", 0);
+  }
+  if (!res.ok) throw new ApiError("Gagal mengunduh berkas.", res.status);
+  const url = URL.createObjectURL(await res.blob());
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  a.click();
+  URL.revokeObjectURL(url);
 }

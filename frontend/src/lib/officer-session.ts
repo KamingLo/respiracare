@@ -1,6 +1,7 @@
 "use client";
 
 import { useSyncExternalStore } from "react";
+import { ApiError, apiGet, apiPost, clearToken, setToken } from "@/lib/api";
 import { KELURAHAN } from "@/lib/data";
 
 export type OfficerRole = "admin" | "field_officer" | "health_analyst";
@@ -38,20 +39,17 @@ export type AccountFields = Pick<
 
 const DEFAULT_UNIT = "Dinkes Kota Banjarmasin";
 
-function buildOfficer(f: AccountFields): Officer {
+function buildOfficer(f: AccountFields, wilayah?: string): Officer {
   const kel = f.assignedKelurahan ? KELURAHAN.find((k) => k.id === f.assignedKelurahan) : undefined;
   return {
     ...f,
     roleLabel: ROLE_LABEL[f.role],
-    puskesmas: kel ? kel.name : DEFAULT_UNIT,
+    puskesmas: wilayah ?? (kel ? kel.name : DEFAULT_UNIT),
     canUpdateStatus: f.role !== "health_analyst",
     canSeeAllAccounts: f.role === "admin",
   };
 }
 
-export type OfficerSession = Officer;
-
-// Demo Accounts (temporary login without authentication)
 export const DEMO_PASSWORD = "Password123!";
 
 const DEMO_ACCOUNT_FIELDS: AccountFields[] = [
@@ -79,14 +77,10 @@ const DEMO_ACCOUNT_FIELDS: AccountFields[] = [
   },
 ];
 
-export const DEMO_ACCOUNTS: Officer[] = DEMO_ACCOUNT_FIELDS.map(buildOfficer);
+export const DEMO_ACCOUNTS: Officer[] = DEMO_ACCOUNT_FIELDS.map((f) => buildOfficer(f));
 
 const KEY = "respiracare.officer";
 const listeners = new Set<() => void>();
-
-let cachedRaw: string | null = null;
-let cachedOfficer: Officer | null = null;
-let cachedAccountsRef: Officer[] | null = null;
 
 function emit() {
   listeners.forEach((l) => l());
@@ -99,17 +93,28 @@ function subscribe(cb: () => void) {
   };
 }
 
+let sessionRaw: string | null | undefined;
+let sessionOfficer: Officer | null = null;
+
+function parseOfficer(raw: string): Officer | null {
+  try {
+    const o = JSON.parse(raw) as Partial<Officer>;
+    if (typeof o.email === "string" && typeof o.name === "string" && typeof o.role === "string" && o.role in ROLE_LABEL) {
+      return o as Officer;
+    }
+  } catch {}
+  return null;
+}
+
 function getSnapshot(): Officer | null {
   let raw: string | null = null;
   try {
     raw = sessionStorage.getItem(KEY);
   } catch {}
-  const accounts = readAccounts();
-  if (raw === cachedRaw && accounts === cachedAccountsRef) return cachedOfficer;
-  cachedAccountsRef = accounts;
-  cachedRaw = raw;
-  cachedOfficer = raw ? (accounts.find((a) => a.email === raw && a.isActive) ?? null) : null;
-  return cachedOfficer;
+  if (raw === sessionRaw) return sessionOfficer;
+  sessionRaw = raw;
+  sessionOfficer = raw ? parseOfficer(raw) : null;
+  return sessionOfficer;
 }
 
 export function useOfficer(): Officer | null | undefined {
@@ -118,29 +123,55 @@ export function useOfficer(): Officer | null | undefined {
 
 export type SignInResult = { ok: true } | { ok: false; error: string };
 
-export function signInOfficer(email: string, password: string): SignInResult {
-  const account = readAccounts().find((a) => a.email === email.trim().toLowerCase());
-  if (!account || password !== DEMO_PASSWORD) {
-    return { ok: false, error: "Email atau kata sandi tidak cocok. Coba salah satu akun demo di bawah." };
-  }
+interface LoginData {
+  token: string;
+  officer: { id: string; name: string; nip: string; email: string; role: OfficerRole };
+}
 
-  if (!account.isActive) {
-    return { ok: false, error: "Akun ini dinonaktifkan. Hubungi admin." };
-  }
+interface MeData {
+  assignedKelurahan?: { name?: string } | string | null;
+}
 
+export async function signInOfficer(email: string, password: string): Promise<SignInResult> {
   try {
-    sessionStorage.setItem(KEY, account.email);
-  } catch {
-    return { ok: false, error: "Browser memblokir penyimpanan sesi. Aktifkan penyimpanan browser lalu coba lagi." };
+    const { token, officer } = await apiPost<LoginData>("/auth/login", {
+      email: email.trim().toLowerCase(),
+      password,
+    });
+    setToken(token);
+
+    let wilayah: string | undefined;
+    try {
+      const me = await apiGet<MeData>("/auth/me", true);
+      if (me.assignedKelurahan && typeof me.assignedKelurahan === "object" && me.assignedKelurahan.name) {
+        wilayah = `Kel. ${me.assignedKelurahan.name}`;
+      }
+    } catch {}
+
+    const built = buildOfficer(
+      { email: officer.email, name: officer.name, nip: officer.nip, role: officer.role, isActive: true },
+      wilayah,
+    );
+
+    try {
+      sessionStorage.setItem(KEY, JSON.stringify(built));
+    } catch {
+      clearToken();
+      return { ok: false, error: "Browser memblokir penyimpanan sesi. Aktifkan penyimpanan browser lalu coba lagi." };
+    }
+    emit();
+    return { ok: true };
+  } catch (e) {
+    clearToken();
+    return { ok: false, error: e instanceof ApiError ? e.message : "Gagal masuk. Coba lagi." };
   }
-  emit();
-  return { ok: true };
 }
 
 export function signOutOfficer() {
   try {
     sessionStorage.removeItem(KEY);
   } catch {}
+  clearToken();
   emit();
 }
 
@@ -178,7 +209,7 @@ function readAccounts(): Officer[] {
     try {
       const parsed: unknown = JSON.parse(raw);
       if (Array.isArray(parsed) && parsed.length > 0 && parsed.every(isAccountFields)) {
-        cachedAccounts = parsed.map(buildOfficer);
+        cachedAccounts = parsed.map((f) => buildOfficer(f));
       }
     } catch {}
   }
