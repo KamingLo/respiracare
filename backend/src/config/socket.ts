@@ -9,7 +9,12 @@ import type {
   ClusterStatus,
 } from '../models/Cluster.js';
 import type { IGeoPoint, IGeoPolygon } from '../models/GeoJSON.js';
-import type { ReportAgeGroup, ReportSeverity, ReportStatus } from '../models/Report.js';
+import type {
+  IReportLocationSuggestion,
+  ReportAgeGroup,
+  ReportSeverity,
+  ReportStatus,
+} from '../models/Report.js';
 import { verifyOfficerToken, type JwtOfficerPayload } from '../utils/jwt.js';
 
 export const SOCKET_EVENTS = {
@@ -49,6 +54,7 @@ export interface NewReportSocketPayload {
   isUpdated: boolean;
   report: {
     id: string;
+    _id?: string;
     reporterName: string;
     category: string;
     symptoms: string[];
@@ -58,8 +64,16 @@ export interface NewReportSocketPayload {
     severity: ReportSeverity;
     status: ReportStatus;
     geom: IGeoPoint;
+    location?: IGeoPoint;
     address?: string;
+    locationSuggestion?: IReportLocationSuggestion;
     kelurahanId?: string;
+    kelurahan?: {
+      id: string;
+      code?: string;
+      name?: string;
+      kecamatan?: string;
+    } | null;
     reportedAt: string;
   };
   emittedAt: string;
@@ -197,9 +211,9 @@ export const initSocketServer = (httpServer: HttpServer): RespiraSocketServer =>
   }
 
   const rawCorsOrigin = (process.env.CORS_ORIGIN || '*').trim();
-  const corsOrigin =
+  const corsOrigin: boolean | string[] =
     rawCorsOrigin === '*'
-      ? '*'
+      ? true
       : rawCorsOrigin
           .split(',')
           .map((origin) => origin.trim())

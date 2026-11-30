@@ -20,6 +20,8 @@ import {
   DEFAULT_CACHE_TTL,
 } from '../utils/cache.js';
 import { emitNewReport, SOCKET_EVENTS } from '../config/socket.js';
+import { invalidateRiskScoreCaches } from './analyticsService.js';
+import { runClusterDetectionJob } from '../jobs/clusterCron.js';
 
 export const PUBLIC_MAP_CACHE_PREFIX = 'map_cache';
 export const PUBLIC_MAP_CACHE_PATTERN = `${PUBLIC_MAP_CACHE_PREFIX}:*`;
@@ -100,9 +102,17 @@ export interface CreateCitizenReportResult {
 }
 
 export interface OfficerReportFilter {
+  category?: string;
+  kategori?: string;
+  severity?: string;
+  tingkat_keparahan?: string;
   status?: string;
   kelurahanId?: string;
   unmapped?: string;
+  startDate?: string;
+  endDate?: string;
+  bbox?: string;
+  limit?: string | number;
 }
 
 export interface UpdateReportStatusInput {
@@ -175,6 +185,47 @@ export interface PublicMapResponseData {
       max: number;
     };
     cacheKey: string;
+    generatedAt: string;
+  };
+}
+
+export interface OfficerMapPointItem extends PublicMapPointItem {
+  _id: string;
+  reporterName: string;
+  ageGroups: ReportAgeGroup[];
+  description?: string;
+  address?: string;
+  locationSuggestion?: IReportLocationSuggestion;
+  location: IGeoPoint;
+  clusterId?: string;
+}
+
+export interface OfficerMapResponseData {
+  points: OfficerMapPointItem[];
+  geoJson: {
+    type: 'FeatureCollection';
+    features: Array<{
+      type: 'Feature';
+      geometry: IGeoPoint;
+      properties: Omit<OfficerMapPointItem, 'geom' | 'location'>;
+    }>;
+  };
+  heatmap: PublicHeatmapItem[];
+  summary: {
+    totalReports: number;
+    totalSickCount: number;
+    unmappedReports: number;
+    byCategory: {
+      ispa: number;
+      diare: number;
+      other: number;
+    };
+    bySeverity: Record<string, number>;
+    byStatus: Record<string, number>;
+    privacyJitterMeters: {
+      min: number;
+      max: number;
+    };
     generatedAt: string;
   };
 }
@@ -427,15 +478,26 @@ export const createCitizenReport = async (
   const locationSuggestion = normalizeLocationSuggestion(input.locationSuggestion);
 
   let resolvedKelurahanId: Types.ObjectId | undefined;
+  let resolvedKelurahanMeta:
+    | { id: string; code?: string; name?: string; kecamatan?: string }
+    | null = null;
   if (input.kelurahanId) {
     if (!Types.ObjectId.isValid(input.kelurahanId)) {
       throw new AppError('Format kelurahanId tidak valid.', 400);
     }
-    const kelurahanExists = await Kelurahan.findById(input.kelurahanId).select('_id');
+    const kelurahanExists = await Kelurahan.findById(input.kelurahanId)
+      .select('_id code name kecamatan')
+      .lean();
     if (!kelurahanExists) {
       throw new AppError('Data kelurahan yang dipilih tidak ditemukan.', 404);
     }
     resolvedKelurahanId = kelurahanExists._id;
+    resolvedKelurahanMeta = {
+      id: kelurahanExists._id.toString(),
+      ...(kelurahanExists.code ? { code: kelurahanExists.code } : {}),
+      ...(kelurahanExists.name ? { name: kelurahanExists.name } : {}),
+      ...(kelurahanExists.kecamatan ? { kecamatan: kelurahanExists.kecamatan } : {}),
+    };
   } else {
     const matchedKelurahan = await Kelurahan.findOne({
       boundary: {
@@ -443,10 +505,18 @@ export const createCitizenReport = async (
           $geometry: validatedGeom,
         },
       },
-    }).select('_id');
+    })
+      .select('_id code name kecamatan')
+      .lean();
 
     if (matchedKelurahan) {
       resolvedKelurahanId = matchedKelurahan._id;
+      resolvedKelurahanMeta = {
+        id: matchedKelurahan._id.toString(),
+        ...(matchedKelurahan.code ? { code: matchedKelurahan.code } : {}),
+        ...(matchedKelurahan.name ? { name: matchedKelurahan.name } : {}),
+        ...(matchedKelurahan.kecamatan ? { kecamatan: matchedKelurahan.kecamatan } : {}),
+      };
     }
   }
 
@@ -484,13 +554,16 @@ export const createCitizenReport = async (
   });
   const isUpdated = false;
 
-  await invalidatePublicMapCache();
+  await Promise.all([invalidatePublicMapCache(), invalidateRiskScoreCaches()]);
+
+  const savedReportId = savedReport._id.toString();
 
   emitNewReport({
     event: SOCKET_EVENTS.REPORT_NEW,
     isUpdated,
     report: {
-      id: savedReport._id.toString(),
+      id: savedReportId,
+      _id: savedReportId,
       reporterName: savedReport.reporterName,
       category: savedReport.category,
       symptoms: savedReport.symptoms,
@@ -500,10 +573,15 @@ export const createCitizenReport = async (
       severity: savedReport.severity,
       status: savedReport.status,
       geom: savedReport.geom,
+      location: savedReport.location,
       ...(savedReport.address ? { address: savedReport.address } : {}),
+      ...(savedReport.locationSuggestion
+        ? { locationSuggestion: savedReport.locationSuggestion }
+        : {}),
       ...(savedReport.kelurahanId
         ? { kelurahanId: savedReport.kelurahanId.toString() }
         : {}),
+      kelurahan: resolvedKelurahanMeta,
       reportedAt:
         savedReport.reportedAt instanceof Date
           ? savedReport.reportedAt.toISOString()
@@ -512,16 +590,30 @@ export const createCitizenReport = async (
     emittedAt: new Date().toISOString(),
   });
 
+  void runClusterDetectionJob().catch((clusterErr) => {
+    console.warn(
+      '[ReportService] Gagal memicu deteksi klaster setelah laporan baru:',
+      clusterErr
+    );
+  });
+
   return {
     report: savedReport,
     isUpdated,
   };
 };
 
-export const listOfficerReports = async (
+interface BuiltOfficerReportQuery {
+  empty: boolean;
+  query: Record<string, unknown>;
+  limit: number;
+}
+
+export const buildOfficerReportQuery = async (
   officerId: string,
-  filter: OfficerReportFilter = {}
-) => {
+  filter: OfficerReportFilter = {},
+  defaultLimit = 200
+): Promise<BuiltOfficerReportQuery> => {
   if (!Types.ObjectId.isValid(officerId)) {
     throw new AppError('Identitas petugas tidak valid.', 401);
   }
@@ -543,11 +635,21 @@ export const listOfficerReports = async (
       403
     );
   }
-  if (unmappedFilter === 'true' && filter.kelurahanId) {
+  const kelurahanIdFilter = String(filter.kelurahanId ?? '').trim();
+  if (unmappedFilter === 'true' && kelurahanIdFilter) {
     throw new AppError(
       'Filter unmapped tidak dapat digabung dengan kelurahanId.',
       400
     );
+  }
+
+  let limit = defaultLimit;
+  if (filter.limit !== undefined && String(filter.limit).trim() !== '') {
+    const parsedLimit = Number(filter.limit);
+    if (!Number.isInteger(parsedLimit) || parsedLimit < 1 || parsedLimit > 1000) {
+      throw new AppError('Parameter limit harus berupa bilangan bulat antara 1 hingga 1000.', 400);
+    }
+    limit = parsedLimit;
   }
 
   const query: Record<string, unknown> = {};
@@ -555,33 +657,267 @@ export const listOfficerReports = async (
     query.kelurahanId = null;
   } else if (officer.role !== 'admin') {
     if (!officer.assignedKelurahan) {
-      return [];
+      return { empty: true, query, limit };
     }
     query.kelurahanId = officer.assignedKelurahan;
-  } else if (filter.kelurahanId) {
-    if (!Types.ObjectId.isValid(filter.kelurahanId)) {
+  } else if (kelurahanIdFilter) {
+    if (!Types.ObjectId.isValid(kelurahanIdFilter)) {
       throw new AppError('Format parameter kelurahanId tidak valid.', 400);
     }
-    query.kelurahanId = new Types.ObjectId(filter.kelurahanId);
+    query.kelurahanId = new Types.ObjectId(kelurahanIdFilter);
+  } else if (unmappedFilter === 'false') {
+    query.kelurahanId = { $ne: null };
   }
 
-  if (filter.status) {
-    if (!VALID_STATUSES.includes(filter.status as ReportStatus)) {
+  const categoryFilter = String(filter.category ?? filter.kategori ?? '')
+    .trim()
+    .toLowerCase();
+  if (categoryFilter) {
+    if (!VALID_CITIZEN_CATEGORIES.includes(categoryFilter as CitizenReportCategory)) {
       throw new AppError(
-        `Filter status laporan tidak valid. Pilihan: ${VALID_STATUSES.join(', ')}.`,
+        "Filter kategori tidak valid. Gunakan 'ispa' atau 'diare'.",
         400
       );
     }
-    query.status = filter.status;
+    query.category = categoryFilter;
+  }
+
+  const severityFilter = String(filter.severity ?? filter.tingkat_keparahan ?? '')
+    .trim()
+    .toLowerCase();
+  if (severityFilter) {
+    if (!VALID_SEVERITIES.includes(severityFilter as ReportSeverity)) {
+      throw new AppError(
+        `Filter tingkat keparahan tidak valid. Pilihan: ${VALID_SEVERITIES.join(', ')}.`,
+        400
+      );
+    }
+    query.severity = severityFilter;
+  }
+
+  const statusFilter = String(filter.status ?? '').trim().toLowerCase();
+  if (statusFilter) {
+    if (statusFilter !== 'all') {
+      if (!VALID_STATUSES.includes(statusFilter as ReportStatus)) {
+        throw new AppError(
+          `Filter status laporan tidak valid. Pilihan: ${VALID_STATUSES.join(', ')}, all.`,
+          400
+        );
+      }
+      query.status = statusFilter;
+    }
   } else {
     query.status = { $ne: 'rejected' };
   }
 
-  return Report.find(query)
+  const startDateFilter = String(filter.startDate ?? '').trim();
+  const endDateFilter = String(filter.endDate ?? '').trim();
+  if (startDateFilter || endDateFilter) {
+    const reportedAtRange: Record<string, Date> = {};
+    if (startDateFilter) {
+      const parsedStart = new Date(startDateFilter);
+      if (Number.isNaN(parsedStart.getTime())) {
+        throw new AppError('Format parameter startDate tidak valid.', 400);
+      }
+      reportedAtRange.$gte = parsedStart;
+    }
+    if (endDateFilter) {
+      const parsedEnd = new Date(endDateFilter);
+      if (Number.isNaN(parsedEnd.getTime())) {
+        throw new AppError('Format parameter endDate tidak valid.', 400);
+      }
+      reportedAtRange.$lte = parsedEnd;
+    }
+    query.reportedAt = reportedAtRange;
+  }
+
+  const bboxFilter = String(filter.bbox ?? '').trim();
+  if (bboxFilter) {
+    const parts = bboxFilter.split(',').map((val) => Number(val.trim()));
+    if (parts.length !== 4 || parts.some((n) => !Number.isFinite(n))) {
+      throw new AppError(
+        'Format parameter bbox tidak valid. Gunakan format "minLng,minLat,maxLng,maxLat".',
+        400
+      );
+    }
+    const [minLng, minLat, maxLng, maxLat] = parts as [number, number, number, number];
+    query.geom = {
+      $geoWithin: {
+        $box: [
+          [minLng, minLat],
+          [maxLng, maxLat],
+        ],
+      },
+    };
+  }
+
+  return { empty: false, query, limit };
+};
+
+export const listOfficerReports = async (
+  officerId: string,
+  filter: OfficerReportFilter = {}
+) => {
+  const { empty, query, limit } = await buildOfficerReportQuery(officerId, filter, 200);
+  if (empty) {
+    return [];
+  }
+
+  const reports = await Report.find(query)
     .populate('kelurahanId', 'code name kecamatan')
     .sort({ reportedAt: -1 })
-    .limit(200)
+    .limit(limit)
     .lean();
+
+  return reports.map((doc) => ({
+    ...doc,
+    id: doc._id.toString(),
+  }));
+};
+
+export const getOfficerMapData = async (
+  officerId: string,
+  filter: OfficerReportFilter = {}
+): Promise<OfficerMapResponseData> => {
+  const { empty, query, limit } = await buildOfficerReportQuery(officerId, filter, 500);
+
+  const byCategory = { ispa: 0, diare: 0, other: 0 };
+  const bySeverity: Record<string, number> = {};
+  const byStatus: Record<string, number> = {};
+  const points: OfficerMapPointItem[] = [];
+  const heatmap: PublicHeatmapItem[] = [];
+  let totalSickCount = 0;
+  let unmappedReports = 0;
+
+  if (!empty) {
+    const reports = await Report.find(query)
+      .populate('kelurahanId', 'code name kecamatan')
+      .sort({ reportedAt: -1 })
+      .limit(limit)
+      .lean();
+
+    for (const doc of reports) {
+      const rawPoint = doc.geom?.coordinates?.length === 2 ? doc.geom : doc.location;
+      if (!rawPoint || !Array.isArray(rawPoint.coordinates) || rawPoint.coordinates.length !== 2) {
+        continue;
+      }
+
+      const exactCoords: [number, number] = [
+        Number(rawPoint.coordinates[0]),
+        Number(rawPoint.coordinates[1]),
+      ];
+      const exactGeom: IGeoPoint = {
+        type: 'Point',
+        coordinates: exactCoords,
+      };
+
+      const sickCount = typeof doc.sickCount === 'number' && doc.sickCount > 0 ? doc.sickCount : 1;
+      const age = typeof doc.age === 'number' ? doc.age : 0;
+      const severity = (doc.severity ?? 'sedang') as ReportSeverity;
+      const category = String(doc.category ?? 'ispa').trim().toLowerCase();
+      const status = (doc.status ?? 'pending') as ReportStatus;
+
+      totalSickCount += sickCount;
+      if (category === 'ispa') {
+        byCategory.ispa += 1;
+      } else if (category === 'diare') {
+        byCategory.diare += 1;
+      } else {
+        byCategory.other += 1;
+      }
+
+      bySeverity[severity] = (bySeverity[severity] ?? 0) + 1;
+      byStatus[status] = (byStatus[status] ?? 0) + 1;
+
+      const populatedKel = doc.kelurahanId as
+        | { _id?: Types.ObjectId; code?: string; name?: string; kecamatan?: string }
+        | undefined
+        | null;
+
+      const kelurahanInfo =
+        populatedKel && typeof populatedKel === 'object' && populatedKel._id
+          ? {
+              id: populatedKel._id.toString(),
+              code: populatedKel.code,
+              name: populatedKel.name,
+              kecamatan: populatedKel.kecamatan,
+            }
+          : null;
+
+      if (!kelurahanInfo) {
+        unmappedReports += 1;
+      }
+
+      const reportedAtIso =
+        doc.reportedAt instanceof Date
+          ? doc.reportedAt.toISOString()
+          : new Date(doc.reportedAt ?? Date.now()).toISOString();
+
+      const reportId = doc._id.toString();
+
+      points.push({
+        id: reportId,
+        _id: reportId,
+        reporterName: doc.reporterName || 'Warga Anonim',
+        category,
+        symptoms: Array.isArray(doc.symptoms) ? doc.symptoms : [],
+        sickCount,
+        age,
+        ageGroups: Array.isArray(doc.ageGroups) ? (doc.ageGroups as ReportAgeGroup[]) : [],
+        severity,
+        status,
+        geom: exactGeom,
+        location: exactGeom,
+        ...(doc.description ? { description: doc.description } : {}),
+        ...(doc.address ? { address: doc.address } : {}),
+        ...(doc.locationSuggestion ? { locationSuggestion: doc.locationSuggestion } : {}),
+        ...(doc.clusterId ? { clusterId: doc.clusterId.toString() } : {}),
+        kelurahan: kelurahanInfo,
+        reportedAt: reportedAtIso,
+      });
+
+      const severityWeight = SEVERITY_WEIGHT_MAP[severity] ?? 2;
+      const rawWeight = severityWeight * Math.min(sickCount, 10);
+      const normalizedIntensity = Number(Math.min(1, Math.max(0.1, rawWeight / 12)).toFixed(2));
+
+      heatmap.push({
+        coordinates: exactCoords,
+        lng: exactCoords[0],
+        lat: exactCoords[1],
+        weight: rawWeight,
+        intensity: normalizedIntensity,
+        category,
+        severity,
+        sickCount,
+      });
+    }
+  }
+
+  return {
+    points,
+    geoJson: {
+      type: 'FeatureCollection',
+      features: points.map(({ geom, location: _location, ...properties }) => ({
+        type: 'Feature' as const,
+        geometry: geom,
+        properties,
+      })),
+    },
+    heatmap,
+    summary: {
+      totalReports: points.length,
+      totalSickCount,
+      unmappedReports,
+      byCategory,
+      bySeverity,
+      byStatus,
+      privacyJitterMeters: {
+        min: 0,
+        max: 0,
+      },
+      generatedAt: new Date().toISOString(),
+    },
+  };
 };
 
 export const updateOfficerReportStatus = async (
@@ -623,6 +959,7 @@ export const updateOfficerReportStatus = async (
     throw new AppError('Laporan tidak ditemukan di wilayah tugas petugas.', 404);
   }
 
+  const previousStatus = report.status;
   report.status = status as ReportStatus;
   if (status === 'verified') {
     report.verifiedBy = new Types.ObjectId(officerId);
@@ -633,7 +970,17 @@ export const updateOfficerReportStatus = async (
   }
 
   const savedReport = await report.save();
-  await invalidatePublicMapCache();
+  await Promise.all([invalidatePublicMapCache(), invalidateRiskScoreCaches()]);
+
+  if (previousStatus === 'rejected' || status === 'rejected') {
+    void runClusterDetectionJob().catch((clusterErr) => {
+      console.warn(
+        '[ReportService] Gagal memicu deteksi klaster setelah pembaruan status laporan:',
+        clusterErr
+      );
+    });
+  }
+
   return savedReport;
 };
 

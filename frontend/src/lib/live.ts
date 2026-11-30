@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { apiGet } from "./api";
+import { ApiError, apiGet, apiPatch } from "./api";
 import type { Cluster, ClusterLevel } from "./data";
 import type { AgeGroup } from "./symptoms";
 
@@ -264,6 +264,171 @@ export function adaptClusters(list: ApiCluster[]): LiveCluster[] {
       r: Math.min(22 + c.reportCount * 1.2, 40),
     };
   });
+}
+
+export type OfficerReportStatus = "pending" | "verified" | "in_progress" | "resolved" | "rejected";
+
+export interface OfficerReportLocationSuggestion {
+  name: string;
+  kecamatan?: string;
+  kota?: string;
+  provinsi?: string;
+}
+
+export interface OfficerReportKelurahan {
+  id: string;
+  code?: string;
+  name?: string;
+  kecamatan?: string;
+}
+
+export interface OfficerReport {
+  id: string;
+  reporterName: string;
+  category: "ispa" | "diare";
+  symptoms: string[];
+  sickCount: number;
+  age: number;
+  ageGroups: string[];
+  severity: string;
+  status: OfficerReportStatus;
+  description?: string;
+  address?: string;
+  locationSuggestion?: OfficerReportLocationSuggestion;
+  kelurahan: OfficerReportKelurahan | null;
+  lat: number;
+  lng: number;
+  clusterId?: string;
+  reportedAt: string;
+}
+
+export interface OfficerMapData {
+  reports: OfficerReport[];
+  unmappedCount: number;
+}
+
+interface ApiOfficerMapPoint {
+  id?: string;
+  _id?: string;
+  reporterName?: string;
+  category?: string;
+  symptoms?: string[];
+  sickCount?: number;
+  age?: number;
+  ageGroups?: string[];
+  severity?: string;
+  status?: string;
+  description?: string;
+  address?: string;
+  locationSuggestion?: OfficerReportLocationSuggestion;
+  geom?: { coordinates?: [number, number] };
+  location?: { coordinates?: [number, number] };
+  kelurahan?: { id?: string; _id?: string; code?: string; name?: string; kecamatan?: string } | null;
+  kelurahanId?: { _id?: string; code?: string; name?: string; kecamatan?: string } | string | null;
+  clusterId?: string;
+  reportedAt?: string;
+}
+
+interface ApiOfficerMapResponse {
+  points?: ApiOfficerMapPoint[];
+  summary?: {
+    unmappedReports?: number;
+  };
+}
+
+const VALID_REPORT_STATUSES: readonly OfficerReportStatus[] = [
+  "pending",
+  "verified",
+  "in_progress",
+  "resolved",
+  "rejected",
+];
+
+function normalizeOfficerReport(raw: ApiOfficerMapPoint): OfficerReport | null {
+  const id = String(raw.id ?? raw._id ?? "").trim();
+  if (!id) return null;
+
+  const coords = raw.geom?.coordinates ?? raw.location?.coordinates;
+  if (!Array.isArray(coords) || coords.length !== 2) return null;
+  const lng = Number(coords[0]);
+  const lat = Number(coords[1]);
+  if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null;
+
+  const rawCat = String(raw.category ?? "ispa").trim().toLowerCase();
+  const category: "ispa" | "diare" = rawCat === "diare" ? "diare" : "ispa";
+
+  const rawStatus = String(raw.status ?? "pending").trim().toLowerCase() as OfficerReportStatus;
+  const status: OfficerReportStatus = VALID_REPORT_STATUSES.includes(rawStatus) ? rawStatus : "pending";
+
+  let kelurahan: OfficerReportKelurahan | null = null;
+  if (raw.kelurahan && typeof raw.kelurahan === "object" && (raw.kelurahan.id || raw.kelurahan._id)) {
+    kelurahan = {
+      id: String(raw.kelurahan.id ?? raw.kelurahan._id),
+      code: raw.kelurahan.code,
+      name: raw.kelurahan.name,
+      kecamatan: raw.kelurahan.kecamatan,
+    };
+  } else if (raw.kelurahanId && typeof raw.kelurahanId === "object" && raw.kelurahanId._id) {
+    kelurahan = {
+      id: String(raw.kelurahanId._id),
+      code: raw.kelurahanId.code,
+      name: raw.kelurahanId.name,
+      kecamatan: raw.kelurahanId.kecamatan,
+    };
+  }
+
+  return {
+    id,
+    reporterName: raw.reporterName?.trim() || "Warga Anonim",
+    category,
+    symptoms: Array.isArray(raw.symptoms) ? raw.symptoms.map((s) => String(s)) : [],
+    sickCount: typeof raw.sickCount === "number" && raw.sickCount > 0 ? raw.sickCount : 1,
+    age: typeof raw.age === "number" ? raw.age : 0,
+    ageGroups: Array.isArray(raw.ageGroups) ? raw.ageGroups.map((g) => String(g)) : [],
+    severity: String(raw.severity ?? "sedang").trim().toLowerCase(),
+    status,
+    description: raw.description,
+    address: raw.address,
+    locationSuggestion: raw.locationSuggestion,
+    kelurahan,
+    lat,
+    lng,
+    clusterId: raw.clusterId ? String(raw.clusterId) : undefined,
+    reportedAt: raw.reportedAt ?? new Date().toISOString(),
+  };
+}
+
+export async function fetchOfficerMap(): Promise<OfficerMapData> {
+  try {
+    const res = await apiGet<ApiOfficerMapResponse>("/map/officer", true);
+    const reports = (res.points ?? [])
+      .map(normalizeOfficerReport)
+      .filter((item): item is OfficerReport => item !== null);
+    const unmappedCount =
+      typeof res.summary?.unmappedReports === "number"
+        ? res.summary.unmappedReports
+        : reports.filter((r) => r.kelurahan === null).length;
+    return { reports, unmappedCount };
+  } catch (err) {
+    if (!(err instanceof ApiError) || err.status !== 404) {
+      throw err;
+    }
+    const rawList = await apiGet<ApiOfficerMapPoint[]>("/reports", true);
+    const reports = (Array.isArray(rawList) ? rawList : [])
+      .map(normalizeOfficerReport)
+      .filter((item): item is OfficerReport => item !== null);
+    return {
+      reports,
+      unmappedCount: reports.filter((r) => r.kelurahan === null).length,
+    };
+  }
+}
+
+export async function patchOfficerReportStatus(
+  reportId: string,
+  status: OfficerReportStatus,
+): Promise<void> {
+  await apiPatch(`/reports/${reportId}/status`, { status }, true);
 }
 
 export async function fetchClusters(): Promise<LiveCluster[]> {

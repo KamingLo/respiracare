@@ -14,9 +14,9 @@ const httpServer = createServer(app);
 const port = Number(process.env.PORT) || 4000;
 
 const rawCorsOrigin = (process.env.CORS_ORIGIN || '*').trim();
-const corsOrigin =
+const corsOrigin: boolean | string[] =
   rawCorsOrigin === '*'
-    ? '*'
+    ? true
     : rawCorsOrigin
         .split(',')
         .map((origin) => origin.trim())

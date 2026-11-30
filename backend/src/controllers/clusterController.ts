@@ -1,5 +1,7 @@
 import type { Request, Response } from 'express';
 import {
+  DBSCAN_MAX_DISTANCE_KM,
+  DBSCAN_MIN_POINTS,
   detectClusters,
   listClusters,
   getClusterByIdOrCode,
@@ -143,7 +145,7 @@ export const triggerClusterDetection = async (
     sendSuccess(
       res,
       result,
-      'Deteksi klaster spasial-temporal (DBSCAN 0.5 km, minPoints: 5) berhasil dijalankan dan cache peta telah disegarkan.',
+      `Deteksi klaster spasial-temporal (DBSCAN ${DBSCAN_MAX_DISTANCE_KM} km, minPoints: ${DBSCAN_MIN_POINTS}) berhasil dijalankan dan cache peta telah disegarkan.`,
       200
     );
   } catch (error) {
