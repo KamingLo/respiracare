@@ -8,7 +8,7 @@ import { Logo } from "@/components/logo";
 import { LEVEL_ICON, useLogout } from "@/components/petugas-ui";
 import { BottomTabs } from "@/components/screen";
 import { DashboardProvider, useDashboard } from "@/lib/dashboard-state";
-import { CLUSTERS, DISEASE_LABEL, LEVEL_STYLE } from "@/lib/data";
+import { DISEASE_LABEL, LEVEL_STYLE } from "@/lib/data";
 import { useOfficer } from "@/lib/officer-session";
 
 const NAV = [
@@ -22,12 +22,11 @@ function Shell({ children }: { children: ReactNode }) {
   const router = useRouter();
   const pathname = usePathname();
   const logout = useLogout();
-  const { officer, active, setActiveId, setFilter } = useDashboard();
+  const { officer, active, setActiveId, setFilter, clusters } = useDashboard();
 
   return (
     <div className="min-h-dvh lg:h-dvh lg:overflow-hidden print:h-auto print:overflow-visible">
       <div className="mx-auto flex min-h-dvh w-full max-w-[430px] flex-col bg-surface sm:border-x sm:border-line lg:h-full lg:max-w-none lg:flex-row lg:border-0">
-        {/* Sidebar (desktop) */}
         <aside className="fade-in hidden w-[288px] shrink-0 flex-col gap-6 overflow-y-auto border-r border-line bg-white p-5 lg:flex print:hidden">
           <div className="flex items-center gap-3">
             <Logo variant="mark" className="w-11" />
@@ -59,9 +58,9 @@ function Shell({ children }: { children: ReactNode }) {
 
           <section aria-labelledby="klaster-aktif" className="flex flex-col gap-2">
             <h2 id="klaster-aktif" className="t-chip text-ink-soft">
-              {CLUSTERS.length} Klaster Aktif (72 Jam)
+              {clusters.length} Klaster Aktif (72 Jam)
             </h2>
-            {CLUSTERS.map((c) => {
+            {clusters.map((c) => {
               const Icon = LEVEL_ICON[c.level];
               const s = LEVEL_STYLE[c.level];
               const on = c.id === active.id;
@@ -103,7 +102,6 @@ function Shell({ children }: { children: ReactNode }) {
           </div>
         </aside>
 
-        {/* Menu (mobile) */}
         <nav aria-label="Menu surveilans" className="flex gap-2 overflow-x-auto px-5 pt-[max(20px,env(safe-area-inset-top))] lg:hidden print:hidden">
           {NAV.map(({ href, label }) => {
             const on = pathname === href;
@@ -120,7 +118,6 @@ function Shell({ children }: { children: ReactNode }) {
           })}
         </nav>
 
-        {/* Isi halaman: <main> (+ <aside> detail) langsung jadi anak flex */}
         {children}
 
         <div className="lg:hidden print:hidden">

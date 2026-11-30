@@ -4,13 +4,24 @@ import { RefreshCw } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useEffect } from "react";
 import { IconButton, Screen, ScreenHeader } from "@/components/screen";
+import { ApiError, apiPost } from "@/lib/api";
+import { AGE_YEARS, type Severity } from "@/lib/live";
 import { useReportFlow } from "@/lib/report-flow";
-import { classifyStory } from "@/lib/symptoms";
+import { classifyStory, type SymptomId } from "@/lib/symptoms";
 
-function getPosition(): Promise<void> {
+interface ClassifyResult {
+  symptoms: string[];
+  severity: Severity;
+}
+
+function getPosition(): Promise<{ lat: number; lng: number } | null> {
   return new Promise((resolve, reject) => {
-    if (!("geolocation" in navigator)) return resolve();
-    navigator.geolocation.getCurrentPosition(() => resolve(), () => reject(new Error("gps")), { timeout: 5000 });
+    if (!("geolocation" in navigator)) return resolve(null);
+    navigator.geolocation.getCurrentPosition(
+      (p) => resolve({ lat: p.coords.latitude, lng: p.coords.longitude }),
+      () => reject(new Error("gps")),
+      { timeout: 5000 },
+    );
   });
 }
 
@@ -23,13 +34,28 @@ export default function Memproses() {
     (async () => {
       try {
         if (!navigator.onLine) throw new Error("offline");
-        if (draft.locationMode === "gps") await getPosition();
-        // stand-in for POST /api/ai/classify
-        await new Promise((r) => setTimeout(r, 1400));
+        const coords = draft.locationMode === "gps" ? await getPosition() : null;
+
+        let ai: SymptomId[] = classifyStory(draft.story);
+        let severity: Severity = "sedang";
+
+        if (draft.story.trim().length >= 5) {
+          try {
+            const r = await apiPost<ClassifyResult>("/ai/classify", {
+              text: draft.story.trim(),
+              usia: AGE_YEARS[draft.ageGroup],
+              jumlah_sakit: draft.count,
+            });
+            ai = Array.from(new Set([...classifyStory(r.symptoms.join(" ")), ...ai]));
+            severity = r.severity;
+          } catch (e) {
+            if (e instanceof ApiError && e.status === 0) throw e;
+          }
+        }
+
         if (cancelled) return;
-        const ai = classifyStory(draft.story);
         const confirmed = Array.from(new Set([...ai, ...draft.manual]));
-        update({ ai, confirmed });
+        update({ ai, confirmed, severity, coords });
         router.replace("/lapor/konfirmasi");
       } catch {
         if (!cancelled) router.replace("/lapor/kendala");
@@ -38,8 +64,6 @@ export default function Memproses() {
     return () => {
       cancelled = true;
     };
-    // run once per visit
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   return (

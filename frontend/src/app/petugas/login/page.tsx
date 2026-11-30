@@ -7,7 +7,6 @@ import { Logo } from "@/components/logo";
 import { Screen, ScreenHeader } from "@/components/screen";
 import { signInOfficer } from "@/lib/officer-session";
 
-
 const FIELD_WRAP =
   "flex h-14 items-center gap-3 rounded-2xl border-2 border-line bg-surface px-4 " +
   "transition-[border-color,box-shadow] duration-200 " +
@@ -23,28 +22,28 @@ export default function LoginPetugas() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
+  const [loading, setLoading] = useState(false);
 
-  function onSubmit(e: FormEvent<HTMLFormElement>) {
-  e.preventDefault();
+  async function onSubmit(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    if (loading) return;
 
-  const mail = email.trim();
+    const mail = email.trim();
+    if (!/^\S+@\S+\.\S+$/.test(mail)) {
+      return setError("Isi email Puskesmas dengan format yang benar.");
+    }
+    if (password.length < 6) {
+      return setError("Kata sandi minimal 6 karakter.");
+    }
 
-  if (!/^\S+@\S+\.\S+$/.test(mail)) {
-    return setError("Isi email Puskesmas dengan format yang benar.");
+    setError("");
+    setLoading(true);
+    const result = await signInOfficer(mail, password);
+    setLoading(false);
+
+    if (!result.ok) return setError(result.error);
+    router.replace("/petugas");
   }
-
-  if (password.length < 6) {
-    return setError("Kata sandi minimal 6 karakter.");
-  }
-
-  const result = signInOfficer(mail, password);
-
-  if (!result.ok) {
-    return setError(result.error);
-  }
-
-  router.replace("/petugas");
-}
 
   return (
     <Screen size="form" className="lg:grid lg:grid-cols-2 lg:content-start lg:gap-x-8 lg:gap-y-6">
@@ -67,7 +66,12 @@ export default function LoginPetugas() {
         </p>
       </section>
 
-      <form id="login" onSubmit={onSubmit} noValidate className="flex flex-col gap-4 rounded-card border border-line bg-white p-5 lg:col-start-2 lg:row-start-2">
+      <form
+        id="login"
+        onSubmit={onSubmit}
+        noValidate
+        className="flex flex-col gap-4 rounded-card border border-line bg-white p-5 lg:col-start-2 lg:row-start-2"
+      >
         <div className="flex flex-col gap-2">
           <label htmlFor="email" className="t-chip">
             Email Puskesmas
@@ -119,9 +123,10 @@ export default function LoginPetugas() {
       <button
         type="submit"
         form="login"
-        className="t-cta mt-auto flex h-14 w-full items-center justify-center rounded-[20px] bg-brand text-white transition-colors hover:bg-brand-deep lg:col-start-2 lg:row-start-3 lg:self-start"
+        disabled={loading}
+        className="t-cta mt-auto flex h-14 w-full items-center justify-center rounded-[20px] bg-brand text-white transition-colors hover:bg-brand-deep disabled:opacity-60 lg:col-start-2 lg:row-start-3 lg:self-start"
       >
-        Masuk Dasbor
+        {loading ? "Memproses..." : "Masuk Dasbor"}
       </button>
     </Screen>
   );

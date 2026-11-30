@@ -6,11 +6,11 @@ import { AqiHero } from "@/components/aqi-hero";
 import { MapCanvas, type MapMarker } from "@/components/map-canvas";
 import { DetailAside, FilterBar, LEVEL_ICON, LevelBadge, MAIN_CLASS, PageHeader, StatusBadge, StatusTabs } from "@/components/petugas-ui";
 import { useDashboard } from "@/lib/dashboard-state";
-import { CLUSTERS, DISEASE_LABEL, LEVEL_STYLE } from "@/lib/data";
+import { DISEASE_LABEL, LEVEL_STYLE } from "@/lib/data";
 
 export default function PetaKlaster() {
-  const { visible, active, setActiveId, statusOf, exportCsv } = useDashboard();
-  const top = CLUSTERS[0];
+  const { visible, active, setActiveId, statusOf, exportCsv, clusters } = useDashboard();
+  const top = clusters[0] ?? active;
 
   const markers: MapMarker[] = useMemo(
     () =>

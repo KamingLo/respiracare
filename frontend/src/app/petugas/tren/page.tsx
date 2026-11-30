@@ -1,11 +1,13 @@
 "use client";
 
 import { BarList, MAIN_CLASS, PageHeader } from "@/components/petugas-ui";
-import { CLUSTERS, LEVEL_STYLE } from "@/lib/data";
+import { LEVEL_STYLE } from "@/lib/data";
+import { useDashboard } from "@/lib/dashboard-state";
 
 export default function TrenKualitasUdara() {
-  const byAqi = [...CLUSTERS].sort((a, b) => b.aqi - a.aqi);
-  const byReports = [...CLUSTERS].sort((a, b) => b.reports - a.reports);
+  const { clusters } = useDashboard();
+  const byAqi = [...clusters].sort((a, b) => b.aqi - a.aqi);
+  const byReports = [...clusters].sort((a, b) => b.reports - a.reports);
 
   return (
     <main className={MAIN_CLASS}>

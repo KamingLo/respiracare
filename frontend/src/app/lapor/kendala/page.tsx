@@ -5,14 +5,14 @@ import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { PrimaryButton, Screen, ScreenHeader } from "@/components/screen";
 import { Sheet } from "@/components/sheet";
-import { KELURAHAN, getKelurahan } from "@/lib/data";
+import { useKelurahan } from "@/lib/live";
 import { useReportFlow } from "@/lib/report-flow";
 
 export default function Kendala() {
   const router = useRouter();
   const { draft, update } = useReportFlow();
   const [pick, setPick] = useState(false);
-  const kel = getKelurahan(draft.kelurahanId);
+  const { kel, list } = useKelurahan(draft.kelurahanId);
 
   return (
     <Screen size="narrow">
@@ -41,7 +41,7 @@ export default function Kendala() {
           onClick={() => setPick(true)}
           className="t-tile flex items-center justify-between rounded-2xl border border-line bg-surface px-4 py-4 text-left"
         >
-          Pilih Kelurahan: {kel.short}
+          Pilih Kelurahan: {kel?.short ?? "-"}
           <ChevronRight size={20} className="text-brand" aria-hidden="true" />
         </button>
         <button
@@ -67,7 +67,7 @@ export default function Kendala() {
 
       <Sheet open={pick} onClose={() => setPick(false)} title="Pilih kelurahan">
         <ul className="flex flex-col gap-2">
-          {KELURAHAN.map((k) => (
+          {list.map((k) => (
             <li key={k.id}>
               <button
                 type="button"
@@ -76,7 +76,7 @@ export default function Kendala() {
                   setPick(false);
                 }}
                 className={`t-tile w-full rounded-2xl border-2 px-4 py-3.5 text-left ${
-                  k.id === draft.kelurahanId ? "border-brand bg-mint" : "border-line bg-white"
+                  k.id === kel?.id ? "border-brand bg-mint" : "border-line bg-white"
                 }`}
               >
                 {k.name}

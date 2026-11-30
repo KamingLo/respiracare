@@ -2,24 +2,39 @@
 
 import { Download } from "lucide-react";
 import { notFound, useRouter } from "next/navigation";
-import { use, useEffect } from "react";
+import { use, useEffect, useState } from "react";
 import { ClusterDetailBody } from "@/components/cluster-detail";
 import { IconButton, Screen, ScreenHeader } from "@/components/screen";
-import { getCluster } from "@/lib/data";
+import { fetchCluster, type LiveCluster } from "@/lib/live";
 import { useOfficer } from "@/lib/officer-session";
 
 export default function DetailKlaster({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params);
   const router = useRouter();
   const officer = useOfficer();
-  const cluster = getCluster(id);
+  const [cluster, setCluster] = useState<LiveCluster | null | undefined>(undefined);
 
   useEffect(() => {
     if (officer === null) router.replace("/petugas/login");
   }, [officer, router]);
 
-  if (!cluster) notFound();
-  if (!officer) return <div className="grid min-h-dvh place-items-center" aria-busy="true" />;
+  useEffect(() => {
+    if (!officer) return;
+    let alive = true;
+    fetchCluster(id)
+      .then((c) => {
+        if (alive) setCluster(c);
+      })
+      .catch(() => {
+        if (alive) setCluster(null);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [id, officer]);
+
+  if (cluster === null) notFound();
+  if (!officer || !cluster) return <div className="grid min-h-dvh place-items-center" aria-busy="true" />;
 
   return (
     <Screen size="form">
