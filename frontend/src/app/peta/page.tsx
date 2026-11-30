@@ -112,7 +112,6 @@ export default function PetaPublik() {
     >
       <header className="flex items-start justify-between gap-3">
         <div>
-          <p className="t-body text-ink-soft">Halo, Rina</p>
           <h1 className="t-screen lg:text-[32px] lg:leading-10">Pantau Udara &amp; Gejala</h1>
         </div>
         <IconButton label="Notifikasi">

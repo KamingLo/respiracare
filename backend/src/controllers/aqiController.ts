@@ -3,6 +3,8 @@ import {
   getAqiPoints,
   getAqiHistory,
   getAqiGridMap,
+  getAqiPoints,
+  getAqiForecast,
   getNearestGridAqiByCoords,
   getAirForecastByCoords,
 } from '../services/aqiService.js';
@@ -39,6 +41,34 @@ export const getAqiMap = async (_req: Request, res: Response): Promise<void> => 
       error,
       'AqiController.getAqiMap',
       'Gagal memuat lapisan AQI.'
+    );
+  }
+};
+
+export const getAqiPointsList = async (_req: Request, res: Response): Promise<void> => {
+  try {
+    const result = await getAqiPoints();
+    sendSuccess(res, result, 'Titik pemantauan udara berhasil dimuat.', 200);
+  } catch (error) {
+    handleControllerError(
+      res,
+      error,
+      'AqiController.getAqiPointsList',
+      'Gagal memuat titik pemantauan udara.'
+    );
+  }
+};
+
+export const getAqiForecastByCoordinates = async (req: Request, res: Response): Promise<void> => {
+  try {
+    const result = await getAqiForecast(req.query.lat, req.query.lng);
+    sendSuccess(res, result, 'Prakiraan kualitas udara berhasil dimuat.', 200);
+  } catch (error) {
+    handleControllerError(
+      res,
+      error,
+      'AqiController.getAqiForecastByCoordinates',
+      'Gagal memuat prakiraan kualitas udara untuk lokasi tersebut.'
     );
   }
 };

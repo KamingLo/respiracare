@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useMemo } from "react";
 import { AqiHero } from "@/components/aqi-hero";
-import { MapCanvas, type MapMarker } from "@/components/map-canvas";
+import { MapCanvas, type MapMarker } from "@/components/map-canvas-loader";
 import { DetailAside, FilterBar, LEVEL_ICON, LevelBadge, MAIN_CLASS, PageHeader, StatusBadge, StatusTabs } from "@/components/petugas-ui";
 import { useDashboard } from "@/lib/dashboard-state";
 import { DISEASE_LABEL, LEVEL_STYLE } from "@/lib/data";
@@ -16,8 +16,8 @@ export default function PetaKlaster() {
     () =>
       visible.map((c) => ({
         id: c.id,
-        x: c.x,
-        y: c.y,
+        lat: c.lat,
+        lng: c.lng,
         r: c.r,
         count: c.reports,
         color: LEVEL_STYLE[c.level].dot,

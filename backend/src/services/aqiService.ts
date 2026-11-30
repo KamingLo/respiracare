@@ -138,6 +138,7 @@ export interface AqiGridMapItem {
   gridId: string;
   cellCode: string;
   geometry: IGeoPolygon;
+  centroid: IGeoPoint;
   aqi: number;
   pm25: number;
   pm10: number;
@@ -812,6 +813,7 @@ export const getAqiGridMap = async (): Promise<{
         gridId: cell._id.toString(),
         cellCode: cell.cellCode,
         geometry: cell.geometry,
+        centroid: cell.centroid,
         aqi,
         pm25,
         pm10,
@@ -826,6 +828,238 @@ export const getAqiGridMap = async (): Promise<{
 
   return {
     items: items.filter((item): item is AqiGridMapItem => item !== null),
+    generatedAt: new Date().toISOString(),
+  };
+};
+
+export const getAqiPoints = async (): Promise<{
+  items: Array<{
+    id: string;
+    kelurahanId: string | null;
+    name: string;
+    kecamatan: string | null;
+    lat: number;
+    lng: number;
+    aqi: number;
+    pm25: number;
+    pm10: number;
+    statusLabel: string;
+    recordedAt: string;
+    source: string;
+  }>;
+  generatedAt: string;
+}> => {
+  const map = await getAqiGridMap();
+  return {
+    items: map.items.map((item) => ({
+      id: item.gridId,
+      kelurahanId: null,
+      name: item.cellCode,
+      kecamatan: null,
+      lat: item.centroid.coordinates[1],
+      lng: item.centroid.coordinates[0],
+      aqi: item.aqi,
+      pm25: item.pm25,
+      pm10: item.pm10,
+      statusLabel: item.statusLabel,
+      recordedAt: item.recordedAt,
+      source: item.source,
+    })),
+    generatedAt: map.generatedAt,
+  };
+};
+
+interface OpenMeteoForecastResponse {
+  latitude: number;
+  longitude: number;
+  timezone?: string;
+  utc_offset_seconds?: number;
+  current?: {
+    time?: string;
+    pm2_5?: number | null;
+    pm10?: number | null;
+    us_aqi?: number | null;
+    european_aqi?: number | null;
+    carbon_monoxide?: number | null;
+    nitrogen_dioxide?: number | null;
+    sulphur_dioxide?: number | null;
+    ozone?: number | null;
+  };
+  hourly?: {
+    time?: string[];
+    pm2_5?: Array<number | null>;
+    pm10?: Array<number | null>;
+    us_aqi?: Array<number | null>;
+    european_aqi?: Array<number | null>;
+  };
+}
+
+const nullableMetric = (value: number | null | undefined): number | null =>
+  typeof value === 'number' && Number.isFinite(value) ? Number(value.toFixed(1)) : null;
+
+export const getAqiForecast = async (
+  rawLat: unknown,
+  rawLng: unknown
+): Promise<{
+  location: { lat: number; lng: number; timezone: string; utcOffsetSeconds: number };
+  nowTime: string;
+  current: {
+    time: string;
+    aqi: number;
+    pm25: number | null;
+    pm10: number | null;
+    o3: number | null;
+    no2: number | null;
+    so2: number | null;
+    co: number | null;
+    statusLabel: string;
+    colorHex: string;
+  } | null;
+  hourly: Array<{ time: string; aqi: number | null; pm25: number | null; pm10: number | null }>;
+  daily: Array<{
+    date: string;
+    aqiMax: number;
+    aqiAvg: number;
+    pm25Avg: number | null;
+    pm25Max: number | null;
+    pm10Avg: number | null;
+    hours: number;
+  }>;
+  source: string;
+  generatedAt: string;
+}> => {
+  const lat = Number(rawLat);
+  const lng = Number(rawLng);
+  if (
+    rawLat === undefined ||
+    rawLat === null ||
+    String(rawLat).trim() === '' ||
+    !Number.isFinite(lat) ||
+    lat < -90 ||
+    lat > 90
+  ) {
+    throw new AppError('Parameter lat (latitude) tidak valid.', 400);
+  }
+  if (
+    rawLng === undefined ||
+    rawLng === null ||
+    String(rawLng).trim() === '' ||
+    !Number.isFinite(lng) ||
+    lng < -180 ||
+    lng > 180
+  ) {
+    throw new AppError('Parameter lng (longitude) tidak valid.', 400);
+  }
+
+  const url = new URL(OPEN_METEO_AIR_QUALITY_URL);
+  url.searchParams.set('latitude', lat.toFixed(4));
+  url.searchParams.set('longitude', lng.toFixed(4));
+  url.searchParams.set(
+    'current',
+    'pm2_5,pm10,us_aqi,european_aqi,carbon_monoxide,nitrogen_dioxide,sulphur_dioxide,ozone'
+  );
+  url.searchParams.set('hourly', 'pm2_5,pm10,us_aqi,european_aqi');
+  url.searchParams.set('timezone', 'auto');
+  url.searchParams.set('forecast_days', '5');
+  url.searchParams.set('past_days', '1');
+
+  const response = await fetch(url.toString(), {
+    headers: { Accept: 'application/json', 'User-Agent': 'RespiraWatch-Backend/1.0' },
+    signal: AbortSignal.timeout(12_000),
+  });
+  if (!response.ok) {
+    throw new Error(
+      `Open-Meteo API mengembalikan HTTP ${response.status} (${response.statusText}) untuk prakiraan udara.`
+    );
+  }
+
+  const payload = (await response.json()) as OpenMeteoForecastResponse;
+  const current = payload.current;
+  const times = payload.hourly?.time ?? [];
+  if (!current?.time || times.length === 0) {
+    throw new Error('Respons Open-Meteo tidak memuat data prakiraan udara.');
+  }
+
+  const readMetric = (values: Array<number | null> | undefined, index: number) =>
+    nullableMetric(values?.[index]);
+  const hourly = times.map((time, index) => {
+    const pm25 = readMetric(payload.hourly?.pm2_5, index);
+    const rawAqi = payload.hourly?.us_aqi?.[index] ?? payload.hourly?.european_aqi?.[index];
+    return {
+      time,
+      aqi:
+        typeof rawAqi === 'number' && Number.isFinite(rawAqi)
+          ? Math.round(rawAqi)
+          : pm25 === null
+            ? null
+            : calculateAqiFromPm25(pm25),
+      pm25,
+      pm10: readMetric(payload.hourly?.pm10, index),
+    };
+  });
+
+  const byDate = new Map<string, typeof hourly>();
+  for (const hour of hourly) {
+    const date = hour.time.slice(0, 10);
+    const day = byDate.get(date) ?? [];
+    day.push(hour);
+    byDate.set(date, day);
+  }
+  const daily = Array.from(byDate, ([date, hours]) => {
+    const aqiValues = hours.flatMap((hour) => (hour.aqi === null ? [] : [hour.aqi]));
+    const pm25Values = hours.flatMap((hour) => (hour.pm25 === null ? [] : [hour.pm25]));
+    const pm10Values = hours.flatMap((hour) => (hour.pm10 === null ? [] : [hour.pm10]));
+    return {
+      date,
+      aqiMax: Math.max(...aqiValues),
+      aqiAvg: Math.round(aqiValues.reduce((sum, value) => sum + value, 0) / aqiValues.length),
+      pm25Avg: pm25Values.length
+        ? nullableMetric(pm25Values.reduce((sum, value) => sum + value, 0) / pm25Values.length)
+        : null,
+      pm25Max: pm25Values.length ? Math.max(...pm25Values) : null,
+      pm10Avg: pm10Values.length
+        ? nullableMetric(pm10Values.reduce((sum, value) => sum + value, 0) / pm10Values.length)
+        : null,
+      hours: hours.length,
+    };
+  }).filter((day) => Number.isFinite(day.aqiMax) && Number.isFinite(day.aqiAvg));
+
+  const currentPm25 = nullableMetric(current.pm2_5);
+  const currentAqiValue = current.us_aqi ?? current.european_aqi;
+  const currentAqi =
+    typeof currentAqiValue === 'number' && Number.isFinite(currentAqiValue)
+      ? Math.round(currentAqiValue)
+      : currentPm25 === null
+        ? null
+        : calculateAqiFromPm25(currentPm25);
+  const status = currentAqi === null ? null : resolveAreaStatusFromAqi(currentAqi);
+
+  return {
+    location: {
+      lat: payload.latitude,
+      lng: payload.longitude,
+      timezone: payload.timezone ?? 'auto',
+      utcOffsetSeconds: payload.utc_offset_seconds ?? 0,
+    },
+    nowTime: current.time,
+    current:
+      currentAqi === null || !status
+        ? null
+        : {
+            time: current.time,
+            aqi: currentAqi,
+            pm25: currentPm25,
+            pm10: nullableMetric(current.pm10),
+            o3: nullableMetric(current.ozone),
+            no2: nullableMetric(current.nitrogen_dioxide),
+            so2: nullableMetric(current.sulphur_dioxide),
+            co: nullableMetric(current.carbon_monoxide),
+            statusLabel: status.statusLabel,
+            colorHex: status.colorHex,
+          },
+    hourly,
+    daily,
+    source: 'Open-Meteo CAMS',
     generatedAt: new Date().toISOString(),
   };
 };

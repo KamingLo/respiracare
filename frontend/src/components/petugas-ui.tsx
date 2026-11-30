@@ -11,7 +11,7 @@ export const LEVEL_ICON = { prioritas: AlertOctagon, siaga: AlertCircle, waspada
 
 /** Kelas untuk <main> di setiap halaman petugas. */
 export const MAIN_CLASS =
-  "stagger-in flex flex-1 flex-col gap-5 px-5 pt-4 pb-6 lg:min-w-0 lg:gap-4 lg:overflow-y-auto lg:p-5 print:hidden";
+  "stagger-in flex min-w-0 flex-1 flex-col gap-5 px-5 pt-4 pb-6 lg:gap-4 lg:overflow-y-auto lg:p-5 print:hidden";
 
 export function useLogout() {
   const router = useRouter();
