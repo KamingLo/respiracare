@@ -1,204 +1,350 @@
 "use client";
 
-import { Bell, ChevronDown, FileText } from "lucide-react";
-import { useMemo, useState } from "react";
-import { AqiHero } from "@/components/aqi-hero";
-import { MapCanvas, type MapMarker } from "@/components/map-canvas";
-import { IconButton, PrimaryButton, Screen } from "@/components/screen";
-import { Sheet } from "@/components/sheet";
-import { getAqiInfo } from "@/lib/aqi";
-import { TONE_DOT, type DiseaseFilter } from "@/lib/data";
-import { buildZones, useLiveBase } from "@/lib/live";
+import { ArrowRight, MapPin, Mic, MicOff } from "lucide-react";
+import { useRouter } from "next/navigation";
+import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { SymptomIcon } from "@/components/symptom-icon";
+import { PrimaryButton, Screen, ScreenHeader } from "@/components/screen";
+import { DISEASE_LABEL, type Disease } from "@/lib/data";
+import { useLiveBase } from "@/lib/live";
+import { useReportFlow } from "@/lib/report-flow";
+import { AGE_GROUPS, SYMPTOMS, type SymptomId } from "@/lib/symptoms";
 
-const FILTERS: { id: DiseaseFilter; label: string }[] = [
-  { id: "semua", label: "ISPA & Diare" },
+interface RecognitionResult {
+  isFinal: boolean;
+  [index: number]: { transcript: string };
+}
+
+interface RecognitionEvent {
+  results: ArrayLike<RecognitionResult>;
+}
+
+interface RecognitionErrorEvent {
+  error: string;
+}
+
+interface SpeechRecognitionLike {
+  lang: string;
+  continuous: boolean;
+  interimResults: boolean;
+  onresult: ((event: RecognitionEvent) => void) | null;
+  onerror: ((event: RecognitionErrorEvent) => void) | null;
+  onend: (() => void) | null;
+  start: () => void;
+  stop: () => void;
+}
+
+type SpeechRecognitionWindow = Window & {
+  SpeechRecognition?: new () => SpeechRecognitionLike;
+  webkitSpeechRecognition?: new () => SpeechRecognitionLike;
+};
+
+const DISEASES: { id: Disease; label: string }[] = [
   { id: "ispa", label: "ISPA" },
   { id: "diare", label: "Diare" },
 ];
 
-export default function PetaPublik() {
+const joinText = (...parts: string[]) => parts.map((part) => part.trim()).filter(Boolean).join(" ").slice(0, 2000);
+
+function speechErrorMessage(code: string) {
+  if (code === "not-allowed" || code === "service-not-allowed") {
+    return "Izin mikrofon ditolak. Izinkan mikrofon di pengaturan browser lalu coba lagi.";
+  }
+  if (code === "no-speech") return "Suara belum terdengar. Coba bicara lebih dekat ke mikrofon.";
+  if (code === "audio-capture") return "Mikrofon tidak ditemukan atau sedang digunakan aplikasi lain.";
+  if (code === "network") return "Pengenalan suara membutuhkan koneksi internet. Periksa jaringan lalu coba lagi.";
+  return "Pengenalan suara terhenti. Silakan coba lagi atau ketik deskripsi.";
+}
+
+export default function LaporGejala() {
+  const router = useRouter();
+  const { draft, update } = useReportFlow();
   const { data, error, loading, reload } = useLiveBase();
-  const [kelId, setKelId] = useState("");
-  const [filter, setFilter] = useState<DiseaseFilter>("semua");
-  const [pick, setPick] = useState(false);
+  const [recording, setRecording] = useState(false);
+  const [speechError, setSpeechError] = useState("");
+  const [interimTranscript, setInterimTranscript] = useState("");
+  const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
+  const baseStoryRef = useRef("");
+  const finalTranscriptRef = useRef("");
 
-  const kels = data?.kels ?? [];
-  const kel = kels.find((k) => k.id === kelId) ?? kels[0] ?? null;
+  const kels = useMemo(() => data?.kels ?? [], [data]);
+  const kel = kels.find((item) => item.id === draft.kelurahanId) ?? kels[0] ?? null;
+  const hasComplaint = draft.story.trim().length > 0 || draft.manual.length > 0;
 
-  const { zones, total } = useMemo(
-    () => (kel && data ? buildZones(data.points, kel, filter) : { zones: [], total: 0 }),
-    [data, kel, filter],
+  useEffect(() => {
+    if (!draft.kelurahanId && kels[0]) update({ kelurahanId: kels[0].id });
+  }, [draft.kelurahanId, kels, update]);
+
+  useEffect(
+    () => () => {
+      const recognition = recognitionRef.current;
+      if (recognition) {
+        recognition.onend = null;
+        recognition.onerror = null;
+        recognition.onresult = null;
+        recognition.stop();
+      }
+    },
+    [],
   );
 
-  const markers = useMemo<MapMarker[]>(
-    () =>
-      zones.map((z) => ({
-        id: z.id,
-        x: z.x,
-        y: z.y,
-        r: z.r,
-        count: z.count,
-        color: z.disease === "ispa" ? TONE_DOT.prioritas : TONE_DOT.waspada,
-        label: `Zona ${z.disease === "ispa" ? "ISPA" : "diare"}`,
-      })),
-    [zones],
-  );
+  function toggleSymptom(id: SymptomId) {
+    update({
+      manual: draft.manual.includes(id) ? draft.manual.filter((item) => item !== id) : [...draft.manual, id],
+    });
+  }
 
-  const cycle = () => setFilter((f) => FILTERS[(FILTERS.findIndex((x) => x.id === f) + 1) % FILTERS.length].id);
-  const filterLabel = FILTERS.find((f) => f.id === filter)?.label;
+  function toggleRecording() {
+    if (recording) {
+      recognitionRef.current?.stop();
+      return;
+    }
+
+    const speechWindow = window as SpeechRecognitionWindow;
+    const Recognition = speechWindow.SpeechRecognition ?? speechWindow.webkitSpeechRecognition;
+    if (!Recognition) {
+      setSpeechError("Browser ini belum mendukung input suara. Coba Chrome atau Edge, atau ketik deskripsi.");
+      return;
+    }
+
+    setSpeechError("");
+    setInterimTranscript("");
+    baseStoryRef.current = draft.story.trim();
+    finalTranscriptRef.current = "";
+
+    const recognition = new Recognition();
+    recognition.lang = "id-ID";
+    recognition.continuous = true;
+    recognition.interimResults = true;
+    recognition.onresult = (event) => {
+      const finalParts: string[] = [];
+      const interimParts: string[] = [];
+      for (let i = 0; i < event.results.length; i += 1) {
+        const result = event.results[i];
+        if (!result) continue;
+        const transcript = result[0]?.transcript.trim();
+        if (!transcript) continue;
+        (result.isFinal ? finalParts : interimParts).push(transcript);
+      }
+      finalTranscriptRef.current = finalParts.join(" ");
+      const interim = interimParts.join(" ");
+      setInterimTranscript(interim);
+      update({ story: joinText(baseStoryRef.current, finalTranscriptRef.current, interim) });
+    };
+    recognition.onerror = (event) => {
+      setSpeechError(speechErrorMessage(event.error));
+      setRecording(false);
+    };
+    recognition.onend = () => {
+      update({ story: joinText(baseStoryRef.current, finalTranscriptRef.current) });
+      setInterimTranscript("");
+      setRecording(false);
+      recognitionRef.current = null;
+    };
+
+    recognitionRef.current = recognition;
+    try {
+      recognition.start();
+      setRecording(true);
+    } catch {
+      recognitionRef.current = null;
+      setSpeechError("Mikrofon belum siap. Periksa izin mikrofon browser lalu coba lagi.");
+    }
+  }
+
+  function continueReport(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!kel || !hasComplaint) return;
+    if (recording) recognitionRef.current?.stop();
+    router.push("/lapor/memproses");
+  }
 
   return (
-    <Screen
-      tab="peta"
-      cta={
-        <PrimaryButton href="/lapor">
-          <FileText size={20} aria-hidden="true" />
-          Lapor Gejala
-        </PrimaryButton>
-      }
-    >
-      <header className="flex items-start justify-between gap-3">
-        <div>
-          <p className="t-body text-ink-soft">Halo, Rina</p>
-          <h1 className="t-screen lg:text-[32px] lg:leading-10">Pantau Udara &amp; Gejala</h1>
-        </div>
-        <IconButton label="Notifikasi">
-          <Bell size={22} aria-hidden="true" />
-        </IconButton>
-      </header>
+    <Screen tab="lapor" size="wide">
+      <ScreenHeader title="Lapor Gejala" backHref="/peta" />
+
+      <p className="t-body text-ink-soft lg:max-w-3xl">
+        Ceritakan gejala yang dialami. Pilih gejala atau isi deskripsi untuk melanjutkan laporan.
+      </p>
 
       {error && !data && (
-        <section className="flex flex-col items-center gap-3 rounded-card border border-line bg-white px-6 py-8 text-center">
-          <h2 className="t-section">Data belum bisa dimuat</h2>
-          <p className="t-body text-ink-soft">{error}</p>
-          <button type="button" onClick={reload} className="t-chip h-11 rounded-2xl bg-brand px-5 text-white">
-            Coba lagi
+        <section className="rounded-card border border-line bg-white p-5 lg:max-w-3xl">
+          <p role="alert" className="t-body text-danger">{error}</p>
+          <button type="button" onClick={reload} className="t-chip mt-3 h-11 rounded-2xl bg-brand px-5 text-white">
+            Coba muat ulang
           </button>
         </section>
       )}
 
-      {loading && (
-        <div
-          className="flex flex-1 flex-col gap-5 lg:grid lg:flex-none lg:grid-cols-[minmax(340px,400px)_1fr] lg:gap-6"
-          aria-busy="true"
-        >
-          <div className="shimmer h-52 rounded-[28px]" />
-          <div className="shimmer h-72 rounded-card lg:h-[440px]" />
-        </div>
-      )}
-
-      {kel && (
-        <div className="flex flex-1 flex-col gap-5 lg:grid lg:flex-none lg:grid-cols-[minmax(340px,400px)_1fr] lg:items-stretch lg:gap-6">
-          <div className="lg:self-start">
-            <AqiHero
-              title={kel.name}
-              subtitle={`Kec. ${kel.kecamatan}`}
-              aqi={kel.aqi}
-              extra={
+      <form
+        onSubmit={continueReport}
+        className="grid gap-4 lg:grid-cols-[minmax(0,0.95fr)_minmax(0,1.05fr)] lg:items-stretch lg:gap-5"
+      >
+        <div className="flex flex-col gap-3">
+          <section className="flex flex-col gap-2 rounded-card border border-line bg-white p-4 lg:p-5">
+            <h2 className="t-section">Jenis gejala</h2>
+            <div className="grid grid-cols-2 gap-3">
+              {DISEASES.map((disease) => (
                 <button
+                  key={disease.id}
                   type="button"
-                  onClick={() => setPick(true)}
-                  className="t-chip mt-4 flex items-center gap-1.5 rounded-full bg-white/18 px-3 py-1.5 text-white ring-1 ring-white/40"
+                  aria-pressed={draft.disease === disease.id}
+                  onClick={() => update({ disease: disease.id })}
+                  className={`t-tile h-11 rounded-full border-2 transition-colors ${
+                    draft.disease === disease.id ? "border-brand bg-mint text-brand-deep" : "border-line bg-white"
+                  }`}
                 >
-                  Ganti wilayah
-                  <ChevronDown size={16} aria-hidden="true" />
+                  {disease.label}
                 </button>
-              }
-            />
-            <p className="sr-only">Status udara: {getAqiInfo(kel.aqi).label}</p>
-            <section className="mt-6 hidden flex-col gap-3 rounded-card border border-line bg-white p-5 lg:flex">
-              <h2 className="t-section">Mengalami gejala?</h2>
-              <p className="t-body text-ink-soft">
-                Laporkan gejala ISPA atau diare di sekitar Anda. Data warga membantu petugas Puskesmas bertindak lebih
-                cepat.
-              </p>
-              <PrimaryButton href="/lapor">
-                <FileText size={20} aria-hidden="true" />
-                Lapor Gejala
-              </PrimaryButton>
-            </section>
-          </div>
+              ))}
+            </div>
+            <p className="sr-only">Kategori terpilih: {DISEASE_LABEL[draft.disease]}</p>
+          </section>
 
-          {kel.reports === 0 ? (
-            <section className="flex flex-col items-center justify-center gap-3 rounded-card border border-line bg-white px-6 py-8 text-center lg:min-h-[420px]">
-              <div className="flex size-24 items-center justify-center rounded-full bg-mint">
-                <svg
-                  viewBox="0 0 64 64"
-                  className="size-14"
-                  fill="none"
-                  stroke="#02824b"
-                  strokeWidth="3"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  aria-hidden="true"
-                >
-                  <rect x="14" y="10" width="36" height="46" rx="8" />
-                  <path d="M24 24h16M24 34h16M24 44h8" />
-                  <circle cx="48" cy="48" r="10" fill="#e7f5ec" />
-                  <path d="M44 48l3 3 5-6" />
-                </svg>
-              </div>
-              <h2 className="t-screen">Belum Ada Laporan Warga</h2>
-              <p className="t-body text-ink-soft">
-                Tidak ada laporan gejala ISPA atau diare dalam 72 jam terakhir di area ini.
-              </p>
-              <p className="t-chip rounded-full bg-mint px-4 py-2 text-brand-deep">Pantauan aktif</p>
-            </section>
-          ) : (
-            <section className="flex flex-col overflow-hidden rounded-card border border-line bg-white">
-              <div className="lg:relative lg:min-h-[440px] lg:flex-1 lg:overflow-hidden">
-                <MapCanvas
-                  markers={markers}
-                  className="lg:absolute lg:inset-0 lg:h-full lg:overflow-visible"
-                  caption={`Peta sebaran laporan di ${kel.name}`}
-                />
-              </div>
-              <div className="flex items-center justify-between gap-3 border-t border-line px-4 py-3">
-                <p className="t-body min-w-0 flex-1">
-                  {kel.name} • {total} laporan
-                </p>
-                <button
-                  type="button"
-                  onClick={cycle}
-                  aria-label={`Filter penyakit: ${filterLabel}. Ketuk untuk ganti.`}
-                  className="t-chip shrink-0 rounded-full bg-mint px-3 py-1.5 text-brand-deep"
-                >
-                  {filterLabel}
-                </button>
-              </div>
-              <p className="t-label border-t border-line bg-surface px-4 py-2 text-ink-soft">
-                Lokasi laporan disamarkan 100 sampai 200 meter demi privasi warga.
-              </p>
-            </section>
-          )}
-        </div>
-      )}
-
-      <Sheet open={pick} onClose={() => setPick(false)} title="Pilih wilayah">
-        <ul className="flex flex-col gap-2">
-          {kels.map((k) => (
-            <li key={k.id}>
-              <button
-                type="button"
-                onClick={() => {
-                  setKelId(k.id);
-                  setPick(false);
+          <section className="grid gap-2 rounded-card border border-line bg-white p-4 sm:grid-cols-2 lg:p-4">
+            <label className="flex flex-col gap-2">
+              <span className="t-chip">Usia yang mengalami</span>
+              <select
+                value={draft.ageGroup}
+                onChange={(event) => {
+                  const ageGroup = AGE_GROUPS.find((item) => item.id === event.target.value);
+                  if (ageGroup) update({ ageGroup: ageGroup.id });
                 }}
-                aria-current={k.id === kel?.id}
-                className={`t-tile flex w-full items-center justify-between rounded-2xl border px-4 py-3.5 text-left ${
-                  k.id === kel?.id ? "border-brand bg-mint" : "border-line bg-white"
-                }`}
+                className="t-body h-10 rounded-2xl border border-line bg-surface px-3 text-ink"
               >
-                <span>
-                  {k.name}
-                  <span className="t-label block text-ink-soft">Kec. {k.kecamatan}</span>
-                </span>
-                <span className="t-chip rounded-full bg-white px-3 py-1 text-ink ring-1 ring-line">AQI {k.aqi}</span>
-              </button>
-            </li>
-          ))}
-        </ul>
-      </Sheet>
+                {AGE_GROUPS.map((group) => <option key={group.id} value={group.id}>{group.label}</option>)}
+              </select>
+            </label>
+            <label className="flex flex-col gap-2">
+              <span className="t-chip">Jumlah orang sakit</span>
+              <input
+                type="number"
+                min={1}
+                step={1}
+                value={draft.count}
+                onChange={(event) => update({ count: Math.max(1, Number.parseInt(event.target.value, 10) || 1) })}
+                className="t-body h-10 rounded-2xl border border-line bg-surface px-3 text-ink"
+              />
+            </label>
+          </section>
+
+          <section className="flex flex-col gap-1.5 rounded-card border border-line bg-white p-4 lg:p-4">
+            <h2 className="t-section">Lokasi kejadian</h2>
+            <div className="grid gap-2 sm:grid-cols-2">
+              <label className="flex items-center gap-2 rounded-2xl border border-line bg-surface px-3 py-1.5">
+                <input
+                  type="radio"
+                  name="locationMode"
+                  checked={draft.locationMode === "gps"}
+                  onChange={() => update({ locationMode: "gps" })}
+                  className="accent-brand"
+                />
+                <MapPin size={18} className="shrink-0 text-brand" aria-hidden="true" />
+                <span className="t-label">Lokasi perangkat</span>
+              </label>
+              <label className="flex items-center gap-2 rounded-2xl border border-line bg-surface px-3 py-1.5">
+                <input
+                  type="radio"
+                  name="locationMode"
+                  checked={draft.locationMode === "manual"}
+                  onChange={() => update({ locationMode: "manual" })}
+                  className="accent-brand"
+                />
+                <span className="t-label">Pilih kelurahan</span>
+              </label>
+            </div>
+            <select
+              aria-label="Kelurahan lokasi kejadian"
+              value={kel?.id ?? ""}
+              disabled={loading || kels.length === 0}
+              onChange={(event) => update({ kelurahanId: event.target.value })}
+              className="t-body h-10 rounded-2xl border border-line bg-white px-3 text-ink disabled:opacity-60"
+            >
+              {kels.length === 0 && <option value="">{loading ? "Memuat kelurahan…" : "Kelurahan belum tersedia"}</option>}
+              {kels.map((item) => <option key={item.id} value={item.id}>{item.name} • Kec. {item.kecamatan}</option>)}
+            </select>
+            <p className="t-label text-ink-soft">
+              {draft.locationMode === "gps"
+                ? "Browser akan meminta izin lokasi saat laporan diproses."
+                : "Lokasi laporan menggunakan titik tengah kelurahan."}
+            </p>
+          </section>
+
+          <section className="flex flex-col gap-2 rounded-card border border-line bg-white p-4 lg:p-4">
+            <h2 className="t-section">Pilih gejala yang dialami</h2>
+            <div className="grid grid-cols-3 gap-2">
+              {SYMPTOMS.map((symptom) => {
+                const selected = draft.manual.includes(symptom.id);
+                return (
+                  <button
+                    key={symptom.id}
+                    type="button"
+                    aria-pressed={selected}
+                    onClick={() => toggleSymptom(symptom.id)}
+                    className={`flex min-h-[76px] flex-col items-center justify-center gap-1 rounded-2xl border-2 px-2 py-1.5 text-center transition-colors lg:min-h-[80px] ${
+                      selected ? "border-brand bg-mint text-brand-deep" : "border-line bg-white text-ink-soft hover:bg-surface"
+                    }`}
+                  >
+                    <span className={`flex size-10 items-center justify-center rounded-2xl ${selected ? "bg-brand text-white" : "bg-surface text-brand-deep"}`}>
+                      <SymptomIcon id={symptom.id} size={22} />
+                    </span>
+                    <span className="t-chip">{symptom.longLabel}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </section>
+        </div>
+
+        <section className="flex flex-col gap-3 rounded-card border border-line bg-white p-4 lg:p-5">
+          <div>
+            <h2 className="t-section">Deskripsi gejala</h2>
+            <p className="t-body mt-1 text-ink-soft">
+              Tuliskan atau ceritakan gejala. Tekan mikrofon untuk mulai, lalu tekan lagi untuk berhenti.
+            </p>
+          </div>
+          <div className="relative flex-1">
+            <textarea
+              value={draft.story}
+              onChange={(event) => update({ story: event.target.value })}
+              rows={6}
+              maxLength={2000}
+              placeholder="Contoh: Anak saya batuk sejak tiga hari lalu, napasnya agak bunyi dan badannya hangat sejak kemarin sore…"
+              aria-label="Deskripsi gejala"
+              className="t-body h-full min-h-[220px] w-full resize-y rounded-2xl border border-line bg-surface p-4 pb-16 text-ink placeholder:text-ink-soft/70 lg:min-h-[320px] lg:p-5 lg:pb-20"
+            />
+            <button
+              type="button"
+              aria-label={recording ? "Berhenti input suara" : "Mulai input suara"}
+              aria-pressed={recording}
+              onClick={toggleRecording}
+              title={recording ? "Berhenti input suara" : "Mulai input suara"}
+              className={`absolute bottom-4 right-4 flex min-h-11 items-center gap-2 rounded-full px-4 shadow-sm transition-colors ${
+                recording ? "bg-danger text-white" : "bg-brand text-white hover:bg-brand-deep"
+              }`}
+            >
+              {recording ? <MicOff size={19} aria-hidden="true" /> : <Mic size={19} aria-hidden="true" />}
+              <span className="t-chip">{recording ? "Berhenti" : "Bicara"}</span>
+            </button>
+          </div>
+          <div className="flex items-start justify-between gap-3">
+            <p className="t-label min-h-5 text-ink-soft" aria-live="polite">
+              {recording ? "Mendengarkan… bicara dengan jelas dalam Bahasa Indonesia." : ""}
+              {interimTranscript ? ` ${interimTranscript}` : ""}
+            </p>
+            <span className="t-label shrink-0 text-ink-soft">{draft.story.length}/2000</span>
+          </div>
+          {speechError && <p role="alert" className="t-label text-danger">{speechError}</p>}
+          <PrimaryButton
+            type="submit"
+            disabled={!hasComplaint || loading || !kel}
+            className="mx-auto w-full max-w-[380px]"
+          >
+            <ArrowRight size={20} aria-hidden="true" />
+            Kirim Laporan
+          </PrimaryButton>
+        </section>
+      </form>
     </Screen>
   );
 }
