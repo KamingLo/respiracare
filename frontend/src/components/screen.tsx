@@ -130,7 +130,7 @@ export function Screen({
         className={`mx-auto flex min-h-dvh w-full max-w-[430px] flex-col bg-surface sm:border-x sm:border-line sm:shadow-[0_0_60px_-30px_rgba(2,104,54,0.4)] lg:min-h-[calc(100dvh-72px)] lg:border-0 lg:shadow-none ${WIDTH[size]}`}
       >
         <main
-          className={`stagger-in flex flex-1 flex-col gap-5 px-5 pt-[max(20px,env(safe-area-inset-top))] pb-6 lg:gap-6 lg:px-8 lg:pt-10 lg:pb-16 ${className}`}
+          className={`stagger-in flex min-w-0 flex-1 flex-col gap-5 px-5 pt-[max(20px,env(safe-area-inset-top))] pb-6 lg:gap-6 lg:px-8 lg:pt-10 lg:pb-16 ${className}`}
         >
           {children}
         </main>
