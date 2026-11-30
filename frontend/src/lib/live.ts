@@ -162,12 +162,11 @@ export function useKelurahan(id?: string) {
 }
 
 const CELL = 0.004;
-const PX_PER_DEG = 12000;
 
 export interface Zone {
   id: string;
-  x: number;
-  y: number;
+  lat: number;
+  lng: number;
   r: number;
   count: number;
   disease: "ispa" | "diare";
@@ -205,10 +204,14 @@ export function buildZones(points: ApiMapPoint[], kel: Kel, filter: "semua" | "i
   const zones: Zone[] = [];
   let i = 0;
   for (const g of groups.values()) {
-    const x = 180 + (g.lng / g.count - kel.lng) * PX_PER_DEG;
-    const y = 115 - (g.lat / g.count - kel.lat) * PX_PER_DEG;
-    if (x < 14 || x > 346 || y < 14 || y > 216) continue;
-    zones.push({ id: `z${i++}`, x, y, r: Math.min(16 + g.count * 2, 34), count: g.count, disease: g.disease });
+    zones.push({
+      id: `z${i++}`,
+      lat: g.lat / g.count,
+      lng: g.lng / g.count,
+      r: Math.min(16 + g.count * 2, 34),
+      count: g.count,
+      disease: g.disease,
+    });
   }
   return { zones, total };
 }
@@ -229,23 +232,13 @@ export const EMPTY_CLUSTER: LiveCluster = {
   aqi7d: new Array<number>(7).fill(0),
   summary: "Belum ada klaster aktif dalam 72 jam terakhir.",
   stage: 0,
-  x: 180,
-  y: 115,
+  lat: -3.3194,
+  lng: 114.5908,
   r: 24,
 };
 
 export function adaptClusters(list: ApiCluster[]): LiveCluster[] {
   if (list.length === 0) return [];
-
-  const lngs = list.map((c) => c.center.coordinates[0]);
-  const lats = list.map((c) => c.center.coordinates[1]);
-  const minLng = Math.min(...lngs);
-  const maxLng = Math.max(...lngs);
-  const minLat = Math.min(...lats);
-  const maxLat = Math.max(...lats);
-  const cLng = (minLng + maxLng) / 2;
-  const cLat = (minLat + maxLat) / 2;
-  const scale = Math.min(280 / Math.max(maxLng - minLng, 1e-6), 150 / Math.max(maxLat - minLat, 1e-6), 40000);
 
   return list.map((c) => {
     const kel = typeof c.kelurahanId === "object" && c.kelurahanId ? c.kelurahanId : null;
@@ -266,8 +259,8 @@ export function adaptClusters(list: ApiCluster[]): LiveCluster[] {
       aqi7d: new Array<number>(7).fill(aqi),
       summary: "Ringkasan AI sedang disusun…",
       stage: Math.max(0, STAGE_STATUS.indexOf(c.status)),
-      x: 180 + (lng - cLng) * scale,
-      y: 115 - (lat - cLat) * scale,
+      lat,
+      lng,
       r: Math.min(22 + c.reportCount * 1.2, 40),
     };
   });

@@ -9,6 +9,8 @@ export interface Kelurahan {
   short: string;
   area: string;
   kecamatan: string;
+  lat: number;
+  lng: number;
   aqi: number;
   reports: number;
   landmark: string;
@@ -21,6 +23,8 @@ export const KELURAHAN: Kelurahan[] = [
     short: "Kelayan Slt.",
     area: "RW 04",
     kecamatan: "Banjarmasin Selatan",
+    lat: -3.3374693,
+    lng: 114.5866138,
     aqi: 118,
     reports: 7,
     landmark: "Sungai Kelayan",
@@ -31,6 +35,8 @@ export const KELURAHAN: Kelurahan[] = [
     short: "Pekauman",
     area: "RW 02",
     kecamatan: "Banjarmasin Selatan",
+    lat: -3.3313421,
+    lng: 114.58873,
     aqi: 96,
     reports: 4,
     landmark: "Sungai Martapura",
@@ -41,6 +47,8 @@ export const KELURAHAN: Kelurahan[] = [
     short: "Sungai Baru",
     area: "RW 02",
     kecamatan: "Banjarmasin Tengah",
+    lat: -3.3226872,
+    lng: 114.597187,
     aqi: 38,
     reports: 0,
     landmark: "Sungai Martapura",
@@ -84,9 +92,9 @@ export interface Cluster {
   aqi7d: number[];
   summary: string;
   stage: number;
-  /** map position for the officer map */
-  x: number;
-  y: number;
+  /** Geographic marker position for the officer map */
+  lat: number;
+  lng: number;
   r: number;
 }
 
@@ -105,8 +113,8 @@ export const CLUSTERS: Cluster[] = [
     summary:
       "Lonjakan 14 laporan ISPA di RW 04 Kelayan Selatan berbarengan dengan kenaikan AQI 132. Tindak lanjut: koordinasi kader Posyandu RW 04 untuk verifikasi lapangan dan pembagian masker.",
     stage: 0,
-    x: 126,
-    y: 104,
+    lat: -3.3418,
+    lng: 114.5887,
     r: 38,
   },
   {
@@ -123,8 +131,8 @@ export const CLUSTERS: Cluster[] = [
     summary:
       "11 laporan diare dalam tiga hari terakhir, sebagian besar dari permukiman dekat tepi sungai. Tindak lanjut: cek sumber air bersih bersama kader dan bagikan oralit.",
     stage: 1,
-    x: 262,
-    y: 86,
+    lat: -3.3367,
+    lng: 114.5835,
     r: 30,
   },
   {
@@ -141,8 +149,8 @@ export const CLUSTERS: Cluster[] = [
     summary:
       "6 laporan ISPA naik pelan seiring AQI 109. Tindak lanjut: pantau 24 jam ke depan dan siapkan edukasi penggunaan masker di posyandu.",
     stage: 0,
-    x: 222,
-    y: 168,
+    lat: -3.3981,
+    lng: 114.5886,
     r: 24,
   },
 ];
@@ -173,6 +181,8 @@ export interface Puskesmas {
   distance: string;
   hours: string;
   mapsQuery: string;
+  lat?: number;
+  lng?: number;
 }
 
 export const PUSKESMAS: Puskesmas[] = [
@@ -182,6 +192,8 @@ export const PUSKESMAS: Puskesmas[] = [
     distance: "1.2 km",
     hours: "Buka 24 Jam (UGD)",
     mapsQuery: "Puskesmas Kelayan Timur Banjarmasin",
+    lat: -3.3429053,
+    lng: 114.5911675,
   },
   {
     id: "pekauman",
@@ -189,6 +201,8 @@ export const PUSKESMAS: Puskesmas[] = [
     distance: "2.4 km",
     hours: "Buka 07.30 - 14.00",
     mapsQuery: "Puskesmas Pekauman Banjarmasin",
+    lat: -3.3307054,
+    lng: 114.5904359,
   },
   {
     id: "mantuil",
@@ -196,5 +210,7 @@ export const PUSKESMAS: Puskesmas[] = [
     distance: "3.9 km",
     hours: "Buka 07.30 - 14.00",
     mapsQuery: "Puskesmas Mantuil Banjarmasin",
+    lat: -3.3493925,
+    lng: 114.5472467,
   },
 ];
