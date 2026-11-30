@@ -6,6 +6,7 @@ import { Kelurahan } from '../models/Kelurahan.js';
 import type { IGeoPoint, IGeoPolygon } from '../models/GeoJSON.js';
 import { AppError } from '../utils/AppError.js';
 import { isRedisReady } from '../utils/cache.js';
+import { getCache, setCache } from '../utils/cache.js';
 
 export const AQI_GRID_CACHE_PREFIX = 'aqi:grid';
 export const AQI_GRID_CACHE_TTL_SECONDS = 2 * 60 * 60;
@@ -918,4 +919,182 @@ export const getAqiHistory = async (
     items,
     generatedAt: new Date().toISOString(),
   };
+};
+
+export const getAqiPoints = async () => {
+  await ensureDefaultGridCells();
+  const cells = await GridCell.find().populate('kelurahanId', 'name kecamatan').lean();
+
+  const items = (
+    await Promise.all(
+      cells.map(async (cell) => {
+        const gridId = cell._id.toString();
+        const cached = await readGridAqiFromRedis(gridId);
+        let aqi = cached?.aqi;
+        let pm25 = cached?.pm25;
+        let pm10 = cached?.pm10;
+        let recordedAt = cached?.recordedAt;
+        let source: string | undefined = cached?.source;
+
+        if (aqi === undefined) {
+          const latest = await AqiReading.findOne({ gridCellId: cell._id }).sort({ recordedAt: -1 }).lean();
+          if (latest) {
+            aqi = latest.aqi;
+            pm25 = Number(latest.pollutants?.pm25 ?? 0);
+            pm10 = Number(latest.pollutants?.pm10 ?? 0);
+            recordedAt = latest.recordedAt.toISOString();
+            source = latest.source;
+          } else if (cell.currentAqi > 0) {
+            aqi = cell.currentAqi;
+            pm25 = 0;
+            pm10 = 0;
+            recordedAt = (cell.lastCalculatedAt ?? new Date()).toISOString();
+            source = 'grid_baseline';
+          } else {
+            return null;
+          }
+        }
+
+        const kel = cell.kelurahanId as unknown as
+          | { _id?: Types.ObjectId; name?: string; kecamatan?: string }
+          | null
+          | undefined;
+        const hasKel = Boolean(kel && typeof kel === 'object' && kel._id);
+        const [lng, lat] = cell.centroid.coordinates;
+        return {
+          id: gridId,
+          kelurahanId: hasKel ? kel!._id!.toString() : null,
+          name: hasKel && kel!.name ? kel!.name : cell.cellCode,
+          kecamatan: hasKel ? (kel!.kecamatan ?? null) : null,
+          lat,
+          lng,
+          aqi,
+          pm25: pm25 ?? 0,
+          pm10: pm10 ?? 0,
+          statusLabel: resolveAreaStatusFromAqi(aqi).statusLabel,
+          recordedAt: recordedAt ?? new Date().toISOString(),
+          source: source ?? 'mongodb_fallback',
+        };
+      })
+    )
+  ).filter((item): item is NonNullable<typeof item> => item !== null);
+
+  return { items, generatedAt: new Date().toISOString() };
+};
+
+const FORECAST_CACHE_TTL_SECONDS = 600;
+const num = (v: number | null | undefined): number | null =>
+  typeof v === 'number' && Number.isFinite(v) ? v : null;
+const avg = (xs: number[], digits = 0): number => {
+  const m = xs.reduce((a, b) => a + b, 0) / xs.length;
+  return Number(m.toFixed(digits));
+};
+
+interface OpenMeteoForecastPayload {
+  utc_offset_seconds?: number;
+  timezone?: string;
+  current?: OpenMeteoAirQualityApiResponse['current'];
+  hourly?: { time: string[]; pm2_5?: (number | null)[]; pm10?: (number | null)[]; us_aqi?: (number | null)[] };
+}
+
+export const getAirForecastByCoords = async (rawLat: unknown, rawLng: unknown) => {
+  const lat = Number(rawLat);
+  const lng = Number(rawLng);
+  if (rawLat === undefined || rawLng === undefined || !Number.isFinite(lat) || !Number.isFinite(lng) ||
+      lat < -90 || lat > 90 || lng < -180 || lng > 180) {
+    throw new AppError('Parameter lat dan lng wajib berupa koordinat yang valid.', 400);
+  }
+
+  const rLat = Number(lat.toFixed(2)); // sama dengan pembulatan di frontend
+  const rLng = Number(lng.toFixed(2));
+  const cacheKey = `aqi:forecast:${rLat},${rLng}`;
+  const cached = await getCache<Record<string, unknown>>(cacheKey);
+  if (cached) return { ...cached, cached: true };
+
+  const url = new URL(OPEN_METEO_AIR_QUALITY_URL);
+  url.searchParams.set('latitude', rLat.toFixed(2));
+  url.searchParams.set('longitude', rLng.toFixed(2));
+  url.searchParams.set('current', 'pm2_5,pm10,us_aqi,carbon_monoxide,nitrogen_dioxide,sulphur_dioxide,ozone');
+  url.searchParams.set('hourly', 'pm2_5,pm10,us_aqi');
+  url.searchParams.set('timezone', 'auto');
+  url.searchParams.set('past_days', '1');
+  url.searchParams.set('forecast_days', '4');
+
+  let payload: OpenMeteoForecastPayload;
+  try {
+    const res = await fetch(url.toString(), {
+      headers: { Accept: 'application/json', 'User-Agent': 'RespiraWatch-Backend/1.0' },
+      signal: AbortSignal.timeout(12_000),
+    });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    payload = (await res.json()) as OpenMeteoForecastPayload;
+  } catch (error) {
+    throw new AppError(
+      `Layanan data udara sedang tidak tersedia (${error instanceof Error ? error.message : 'unknown'}).`,
+      502
+    );
+  }
+
+  const cur = payload.current;
+  const h = payload.hourly;
+  if (!cur?.time || !h?.time) throw new AppError('Respons Open-Meteo tidak lengkap.', 502);
+
+  const nowTime = `${cur.time.slice(0, 13)}:00`; // harus identik dengan salah satu entri hourly
+  const hourly = h.time.map((time, i) => ({
+    time,
+    aqi: num(h.us_aqi?.[i]) === null ? null : Math.round(h.us_aqi![i]!),
+    pm25: num(h.pm2_5?.[i]),
+    pm10: num(h.pm10?.[i]),
+  }));
+
+  const today = nowTime.slice(0, 10);
+  const byDate = new Map<string, typeof hourly>();
+  for (const row of hourly) {
+    const d = row.time.slice(0, 10);
+    if (d < today || row.aqi === null) continue;
+    (byDate.get(d) ?? byDate.set(d, []).get(d)!).push(row);
+  }
+  const daily = [...byDate.entries()].map(([date, rows]) => {
+    const aqis = rows.map((r) => r.aqi as number);
+    const p25 = rows.map((r) => r.pm25).filter((v): v is number => v !== null);
+    const p10 = rows.map((r) => r.pm10).filter((v): v is number => v !== null);
+    return {
+      date,
+      aqiMax: Math.max(...aqis),
+      aqiAvg: avg(aqis),
+      pm25Avg: p25.length ? avg(p25, 1) : null,
+      pm25Max: p25.length ? Math.max(...p25) : null,
+      pm10Avg: p10.length ? avg(p10, 1) : null,
+      hours: rows.length,
+    };
+  });
+
+  const pm25 = num(cur.pm2_5);
+  const aqiNow = num(cur.us_aqi) !== null ? Math.round(cur.us_aqi!) : pm25 !== null ? calculateAqiFromPm25(pm25) : null;
+  const status = aqiNow !== null ? resolveAreaStatusFromAqi(aqiNow) : null;
+
+  const result = {
+    location: { lat: rLat, lng: rLng, timezone: payload.timezone ?? 'auto', utcOffsetSeconds: payload.utc_offset_seconds ?? 0 },
+    nowTime,
+    current: aqiNow === null || !status ? null : {
+      time: cur.time,
+      aqi: aqiNow,
+      pm25,
+      pm10: num(cur.pm10),
+      o3: num(cur.ozone),
+      no2: num(cur.nitrogen_dioxide),
+      so2: num(cur.sulphur_dioxide),
+      co: num(cur.carbon_monoxide),
+      statusLabel: status.statusLabel,
+      colorHex: status.colorHex,
+    },
+    hourly,
+    daily,
+    source: 'Open-Meteo (CAMS)',
+    generatedAt: new Date().toISOString(),
+    cached: false,
+  };
+
+  await setCache(cacheKey, result, FORECAST_CACHE_TTL_SECONDS);
+  return result;
 };

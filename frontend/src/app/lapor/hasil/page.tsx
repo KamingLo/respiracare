@@ -11,6 +11,7 @@ import { PUSKESMAS } from "@/lib/data";
 import { useKelurahan } from "@/lib/live";
 import { useReportFlow } from "@/lib/report-flow";
 import type { SymptomId } from "@/lib/symptoms";
+import { useMapContext } from "@/lib/map-context";
 
 function advice(disease: "ispa" | "diare", tone: string): { icon: SymptomId; text: string; strong?: boolean }[] {
   if (disease === "diare") {
@@ -39,7 +40,8 @@ export default function Hasil() {
       .catch(() => {});
   }, [draft.locationMode, draft.coords]);
 
-  const aqi = gpsAqi ?? kel?.aqi ?? 0;
+  const mapContext = useMapContext();
+  const aqi = gpsAqi ?? mapContext?.aqi ?? kel?.aqi ?? 0;
   const info = getAqiInfo(aqi);
   const pkm = PUSKESMAS[0];
   const items = advice(draft.disease, info.tone);

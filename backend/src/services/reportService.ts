@@ -7,6 +7,8 @@ import {
   type ReportAgeGroup,
   type ReportSeverity,
   type ReportStatus,
+  type IReportMapContext,
+  type KelurahanMatch,
 } from '../models/Report.js';
 import { Kelurahan } from '../models/Kelurahan.js';
 import { Officer } from '../models/Officer.js';
@@ -20,6 +22,8 @@ import {
   DEFAULT_CACHE_TTL,
 } from '../utils/cache.js';
 import { emitNewReport, SOCKET_EVENTS } from '../config/socket.js';
+const NEAREST_KELURAHAN_MAX_METERS =
+  Number(process.env.REPORT_NEAREST_KELURAHAN_MAX_METERS) || 15_000;
 
 export const PUBLIC_MAP_CACHE_PREFIX = 'map_cache';
 export const PUBLIC_MAP_CACHE_PATTERN = `${PUBLIC_MAP_CACHE_PREFIX}:*`;
@@ -92,6 +96,7 @@ export interface CitizenReportInput {
   alamat?: string;
   locationSuggestion?: unknown;
   kelurahanId?: string;
+  mapContext?: unknown;
 }
 
 export interface CreateCitizenReportResult {
@@ -427,28 +432,30 @@ export const createCitizenReport = async (
   const locationSuggestion = normalizeLocationSuggestion(input.locationSuggestion);
 
   let resolvedKelurahanId: Types.ObjectId | undefined;
+  let kelurahanMatch: KelurahanMatch = 'none';
   if (input.kelurahanId) {
-    if (!Types.ObjectId.isValid(input.kelurahanId)) {
-      throw new AppError('Format kelurahanId tidak valid.', 400);
-    }
-    const kelurahanExists = await Kelurahan.findById(input.kelurahanId).select('_id');
-    if (!kelurahanExists) {
-      throw new AppError('Data kelurahan yang dipilih tidak ditemukan.', 404);
-    }
-    resolvedKelurahanId = kelurahanExists._id;
+    if (!Types.ObjectId.isValid(input.kelurahanId)) throw new AppError('Format kelurahanId tidak valid.', 400);
+    const exists = await Kelurahan.findById(input.kelurahanId).select('_id');
+    if (!exists) throw new AppError('Data kelurahan yang dipilih tidak ditemukan.', 404);
+    resolvedKelurahanId = exists._id;
+    kelurahanMatch = 'manual';
   } else {
-    const matchedKelurahan = await Kelurahan.findOne({
-      boundary: {
-        $geoIntersects: {
-          $geometry: validatedGeom,
-        },
-      },
-    }).select('_id');
-
-    if (matchedKelurahan) {
-      resolvedKelurahanId = matchedKelurahan._id;
+    const inside = await Kelurahan.findOne({ boundary: { $geoIntersects: { $geometry: validatedGeom } } }).select('_id');
+    if (inside) {
+      resolvedKelurahanId = inside._id;
+      kelurahanMatch = 'boundary';
+    } else {
+      // di luar poligon mana pun: serahkan ke kelurahan terdekat agar petugasnya tetap melihat
+      const nearest = await Kelurahan.findOne({
+        centroid: { $near: { $geometry: validatedGeom, $maxDistance: NEAREST_KELURAHAN_MAX_METERS } },
+      }).select('_id');
+      if (nearest) {
+        resolvedKelurahanId = nearest._id;
+        kelurahanMatch = 'nearest';
+      }
     }
   }
+  const mapContext = readMapContext(input.mapContext);
 
   const reporterName =
     (input.reporterName ?? input.nama_pelapor ?? 'Warga Anonim').toString().trim() ||
@@ -478,6 +485,8 @@ export const createCitizenReport = async (
     location: validatedGeom,
     ...(address ? { address } : {}),
     ...(locationSuggestion ? { locationSuggestion } : {}),
+    ...(mapContext ? { mapContext } : {}),
+    kelurahanMatch,
     ...(resolvedKelurahanId ? { kelurahanId: resolvedKelurahanId } : {}),
     status: 'pending',
     reportedAt: new Date(),
@@ -868,4 +877,26 @@ export const getPublicMapData = async (
   await setCache(cacheKey, responseData, DEFAULT_CACHE_TTL);
 
   return responseData;
+};
+
+const readMapContext = (value: unknown): IReportMapContext | undefined => {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined;
+  const raw = value as Record<string, unknown>;
+  const lat = Number(raw.lat);
+  const lng = Number(raw.lng);
+  const aqi = Number(raw.aqi);
+  if (!Number.isFinite(lat) || lat < -90 || lat > 90) return undefined;
+  if (!Number.isFinite(lng) || lng < -180 || lng > 180) return undefined;
+  if (!Number.isFinite(aqi) || aqi < 0 || aqi > 500) return undefined;
+  const captured = new Date(String(raw.capturedAt ?? ''));
+  const pm25 = Number(raw.pm25);
+  return {
+    label: typeof raw.label === 'string' ? raw.label.trim().replace(/\s+/g, ' ').slice(0, 120) : '',
+    lat: Number(lat.toFixed(4)),
+    lng: Number(lng.toFixed(4)),
+    aqi: Math.round(aqi),
+    ...(raw.pm25 != null && Number.isFinite(pm25) && pm25 >= 0 ? { pm25 } : {}),
+    ...(typeof raw.pointId === 'string' && raw.pointId.length <= 64 ? { pointId: raw.pointId } : {}),
+    capturedAt: Number.isNaN(captured.getTime()) ? new Date() : captured,
+  };
 };

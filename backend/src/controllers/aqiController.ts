@@ -1,8 +1,10 @@
 import type { Request, Response } from 'express';
 import {
+  getAqiPoints,
   getAqiHistory,
   getAqiGridMap,
   getNearestGridAqiByCoords,
+  getAirForecastByCoords,
 } from '../services/aqiService.js';
 import { handleControllerError, sendSuccess } from '../utils/response.js';
 
@@ -55,5 +57,21 @@ export const getAqiTrend = async (
       'AqiController.getAqiTrend',
       'Gagal memuat tren historis AQI.'
     );
+  }
+};
+
+export const getAqiPointsHandler = async (_req: Request, res: Response): Promise<void> => {
+  try {
+    sendSuccess(res, await getAqiPoints(), 'Titik pemantauan AQI berhasil dimuat.', 200);
+  } catch (error) {
+    handleControllerError(res, error, 'AqiController.getAqiPoints', 'Gagal memuat titik pemantauan AQI.');
+  }
+};
+
+export const getAqiForecastHandler = async (req: Request, res: Response): Promise<void> => {
+  try {
+    sendSuccess(res, await getAirForecastByCoords(req.query.lat, req.query.lng), 'Prakiraan udara berhasil dimuat.', 200);
+  } catch (error) {
+    handleControllerError(res, error, 'AqiController.getAqiForecast', 'Gagal memuat prakiraan udara.');
   }
 };

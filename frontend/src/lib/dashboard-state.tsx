@@ -6,6 +6,7 @@ import { getStage, setClusterStage, useStageVersion } from "@/lib/cluster-stage"
 import { DISEASE_LABEL, LEVEL_STYLE, type Cluster } from "@/lib/data";
 import { EMPTY_CLUSTER, fetchClusters } from "@/lib/live";
 import { signOutOfficer, type Officer } from "@/lib/officer-session";
+import { useClusterSocket } from "@/lib/cluster-socket";
 
 export type Status = "baru" | "dipantau" | "verifikasi" | "selesai";
 
@@ -71,6 +72,7 @@ export function DashboardProvider({ officer, children }: { officer: Officer; chi
     const t = setInterval(load, 60_000);
     return () => clearInterval(t);
   }, [load]);
+  useClusterSocket(load, signOutOfficer);
 
   const all = useMemo(() => clusters ?? [], [clusters]);
   const diseases = useMemo(() => Array.from(new Set(all.map((c) => c.disease))), [all]);

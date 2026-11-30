@@ -476,6 +476,7 @@ export const detectClusters = async (): Promise<DetectClustersResult> => {
   let gridSnapshots: PreloadedGridAqiSnapshot[] = [];
   const activeClusterObjectIds: Types.ObjectId[] = [];
   const upsertedClusters: ICluster[] = [];
+  const changedClusters: ICluster[] = [];
   try {
     const recentReports = (await Report.find({
       reportedAt: { $gte: windowStart },
@@ -658,7 +659,7 @@ export const detectClusters = async (): Promise<DetectClustersResult> => {
         );
         let existingNearbyCluster = await Cluster.findOne({
           clusterCode: deterministicCode,
-        }).select('_id clusterCode firstDetectedAt status');
+        }).select('_id clusterCode firstDetectedAt status reportCount totalSickCount riskStatus averageAqi');
         if (!existingNearbyCluster) {
           existingNearbyCluster = await Cluster.findOne({
             category,
@@ -672,7 +673,7 @@ export const detectClusters = async (): Promise<DetectClustersResult> => {
                 $maxDistance: DBSCAN_MAX_DISTANCE_METERS,
               },
             },
-          }).select('_id clusterCode firstDetectedAt status');
+          }).select('_id clusterCode firstDetectedAt status reportCount totalSickCount riskStatus averageAqi');
         }
         const targetClusterCode =
           existingNearbyCluster?.clusterCode ?? deterministicCode;

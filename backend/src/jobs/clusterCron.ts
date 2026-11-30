@@ -7,6 +7,7 @@ import {
 
 let isClusterCronRunning = false;
 let clusterScheduledTaskInstance: ScheduledTask | null = null;
+let pendingDetection: NodeJS.Timeout | null = null;
 
 export const getIsClusterCronRunning = (): boolean => isClusterCronRunning;
 
@@ -81,4 +82,12 @@ export const startClusterCronJob = (runImmediatelyOnBoot = true): ScheduledTask 
   }
 
   return clusterScheduledTaskInstance;
+};
+
+export const scheduleClusterDetection = (delayMs = 5_000): void => {
+  if (pendingDetection) return; // laporan ini akan ikut terhitung saat timer berjalan
+  pendingDetection = setTimeout(() => {
+    pendingDetection = null;
+    void runClusterDetectionJob();
+  }, delayMs);
 };

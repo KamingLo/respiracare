@@ -5,6 +5,12 @@ export type CitizenReportCategory = 'ispa' | 'diare';
 export type LegacyReportCategory = 'respiratory_symptom' | 'air_pollution_source' | 'both';
 export type ReportCategory = CitizenReportCategory | LegacyReportCategory;
 
+export type KelurahanMatch = 'boundary' | 'manual' | 'nearest' | 'none';
+export interface IReportMapContext {
+  label: string; lat: number; lng: number; aqi: number;
+  pm25?: number; pointId?: string; capturedAt: Date;
+}
+
 export type ReportSeverity =
   | 'ringan'
   | 'sedang'
@@ -51,6 +57,8 @@ export interface IReport extends Document {
   location: IGeoPoint;
   address?: string;
   locationSuggestion?: IReportLocationSuggestion;
+  mapContext?: IReportMapContext;
+  kelurahanMatch: KelurahanMatch;
   kelurahanId?: Types.ObjectId;
   gridCellId?: Types.ObjectId;
   clusterId?: Types.ObjectId;
@@ -125,6 +133,25 @@ const ReportSchema = new Schema<IReport>(
     verifiedBy: { type: Schema.Types.ObjectId, ref: 'Officer' },
     verifiedAt: { type: Date },
     reportedAt: { type: Date, default: Date.now, index: true },
+
+    mapContext: {
+      type: new Schema<IReportMapContext>(
+        {
+          label: { type: String, trim: true, maxlength: 120, default: '' },
+          lat: { type: Number, required: true, min: -90, max: 90 },
+          lng: { type: Number, required: true, min: -180, max: 180 },
+          aqi: { type: Number, required: true, min: 0, max: 500 },
+          pm25: { type: Number, min: 0 },
+          pointId: { type: String, trim: true, maxlength: 64 },
+          capturedAt: { type: Date, required: true },
+        },
+        { _id: false }
+      ),
+      required: false,
+    },
+    kelurahanMatch: {
+      type: String, enum: ['boundary', 'manual', 'nearest', 'none'], default: 'none', index: true,
+    },
   },
   { timestamps: true }
 );
