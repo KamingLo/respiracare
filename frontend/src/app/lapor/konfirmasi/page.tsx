@@ -10,6 +10,7 @@ import { DISEASE_LABEL } from "@/lib/data";
 import { AGE_YEARS, useKelurahan } from "@/lib/live";
 import { useReportFlow } from "@/lib/report-flow";
 import { AGE_GROUPS, SYMPTOMS, symptomLabel, type SymptomId } from "@/lib/symptoms";
+import { useMapContext } from "@/lib/map-context";
 
 export default function Konfirmasi() {
   const router = useRouter();
@@ -19,6 +20,7 @@ export default function Konfirmasi() {
   const [error, setError] = useState("");
   const age = AGE_GROUPS.find((a) => a.id === draft.ageGroup)?.label ?? "";
   const hasInput = draft.manual.length > 0 || draft.story.trim().length > 0;
+  const mapContext = useMapContext();
 
   useEffect(() => {
     if (!hasInput) router.replace("/lapor");
@@ -56,6 +58,7 @@ export default function Konfirmasi() {
         deskripsi: draft.story.trim() || undefined,
         geom: { type: "Point", coordinates: [pos.lng, pos.lat] },
         ...(useGps ? {} : { kelurahanId: kel.id }),
+        ...(mapContext ? { mapContext } : {}),
       });
       router.push("/lapor/hasil");
     } catch (e) {

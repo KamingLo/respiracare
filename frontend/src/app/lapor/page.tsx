@@ -160,7 +160,20 @@ export default function LaporGejala() {
   }
 
   return (
-    <Screen tab="lapor" size="wide">
+    <Screen
+      tab="lapor"
+      size="wide"
+      cta={
+        <PrimaryButton
+          type="submit"
+          form="report-form"
+          disabled={!hasComplaint || loading || !kel}
+        >
+          <ArrowRight size={20} aria-hidden="true" />
+          Kirim Laporan
+        </PrimaryButton>
+      }
+    >
       <ScreenHeader title="Lapor Gejala" backHref="/peta" />
 
       <p className="t-body text-ink-soft lg:max-w-3xl">
@@ -177,6 +190,7 @@ export default function LaporGejala() {
       )}
 
       <form
+        id="report-form"
         onSubmit={continueReport}
         className="grid gap-4 lg:grid-cols-[minmax(0,0.95fr)_minmax(0,1.05fr)] lg:items-stretch lg:gap-5"
       >
@@ -272,7 +286,7 @@ export default function LaporGejala() {
 
           <section className="flex flex-col gap-2 rounded-card border border-line bg-white p-4 lg:p-4">
             <h2 className="t-section">Pilih gejala yang dialami</h2>
-            <div className="grid grid-cols-3 gap-2">
+            <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
               {SYMPTOMS.map((symptom) => {
                 const selected = draft.manual.includes(symptom.id);
                 return (
@@ -338,7 +352,7 @@ export default function LaporGejala() {
           <PrimaryButton
             type="submit"
             disabled={!hasComplaint || loading || !kel}
-            className="mx-auto w-full max-w-[380px]"
+            className="mx-auto hidden w-full max-w-[380px] lg:flex"
           >
             <ArrowRight size={20} aria-hidden="true" />
             Kirim Laporan

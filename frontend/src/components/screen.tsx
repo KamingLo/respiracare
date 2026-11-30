@@ -216,6 +216,7 @@ export function PrimaryButton({
   disabled,
   variant = "solid",
   className = "",
+  form,
 }: {
   children: ReactNode;
   href?: string;
@@ -224,6 +225,7 @@ export function PrimaryButton({
   disabled?: boolean;
   variant?: "solid" | "outline";
   className?: string;
+  form?: string;
 }) {
   const base =
     "t-cta flex h-14 w-full items-center justify-center gap-2 rounded-[20px] transition-[transform,background-color] active:scale-[0.99] disabled:opacity-50 print:hidden";
@@ -240,7 +242,7 @@ export function PrimaryButton({
     );
   }
   return (
-    <button type={type} onClick={onClick} disabled={disabled} className={cls}>
+    <button type={type} form={form} onClick={onClick} disabled={disabled} className={cls}>
       {children}
     </button>
   );

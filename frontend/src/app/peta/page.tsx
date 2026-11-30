@@ -1,7 +1,7 @@
 "use client";
 
 import { Bell, ChevronDown, FileText, LocateFixed } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { AirForecastPanel } from "@/components/air-forecast";
 import { AirMap } from "@/components/air-map-loader";
 import { AqiHero } from "@/components/aqi-hero";
@@ -10,6 +10,7 @@ import { Sheet } from "@/components/sheet";
 import { aqiColor, clock, useAirForecast, useAirPoints, useReportDots, type AirPoint } from "@/lib/air";
 import { getAqiInfo } from "@/lib/aqi";
 import type { DiseaseFilter } from "@/lib/data";
+import { saveMapContext } from "@/lib/map-context";
 
 const FILTERS: { id: DiseaseFilter; label: string }[] = [
   { id: "semua", label: "ISPA & Diare" },
@@ -53,6 +54,12 @@ export default function PetaPublik() {
 
   const point = place?.pointId ? air.points.find((p) => p.id === place.pointId) : undefined;
   const aqi = fc.forecast?.current?.aqi ?? point?.aqi ?? null;
+  const pm25Now = fc.forecast?.current?.pm25 ?? point?.pm25 ?? null;
+  const placeLat = place?.lat;
+  const placeLng = place?.lng;
+  const placeLabel = place?.label;
+  const placePointId = place?.pointId;
+  const stamp = fc.updatedAt;
   const info = aqi !== null ? getAqiInfo(aqi) : null;
 
   const reports = useMemo(
@@ -84,6 +91,14 @@ export default function PetaPublik() {
       { timeout: 10_000, maximumAge: 300_000 },
     );
   };
+
+  useEffect(() => {
+    if (placeLat == null || placeLng == null || !placeLabel || aqi === null) return;
+    saveMapContext({
+      lat: placeLat, lng: placeLng, label: placeLabel, aqi, pm25: pm25Now,
+      pointId: placePointId, capturedAt: new Date(stamp ?? Date.now()).toISOString(),
+    });
+  }, [placeLat, placeLng, placeLabel, placePointId, aqi, pm25Now, stamp]);
 
   return (
     <Screen

@@ -1,5 +1,7 @@
 const API = (process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:4000/api").replace(/\/$/, "");
 
+export const SOCKET_URL = API.replace(/\/api$/, "");
+
 export const TOKEN_KEY = "respiracare.token";
 const DEVICE_KEY = "respiracare.device";
 
