@@ -1,11 +1,14 @@
 "use client";
 
 import { Check, Download, Sparkles } from "lucide-react";
+import { useEffect, useState } from "react";
 import { AqiHero } from "./aqi-hero";
 import { PrimaryButton } from "./screen";
 import { TrendChart } from "./trend-chart";
+import { apiDownload } from "@/lib/api";
 import { useClusterStage } from "@/lib/cluster-stage";
 import { CLUSTER_STAGES, DISEASE_LABEL, LEVEL_STYLE, type Cluster } from "@/lib/data";
+import { loadClusterExtras, type ClusterExtras } from "@/lib/live";
 import type { StatusIcon } from "@/lib/aqi";
 
 const LEVEL_ICON: Record<Cluster["level"], StatusIcon> = {
@@ -15,23 +18,14 @@ const LEVEL_ICON: Record<Cluster["level"], StatusIcon> = {
 };
 
 function exportCsv(c: Cluster) {
-  const today = new Date();
-  const rows = c.cases7d.map((cases, i) => {
-    const d = new Date(today);
-    d.setDate(today.getDate() - (c.cases7d.length - 1 - i));
-    return [d.toISOString().slice(0, 10), cases, c.aqi7d[i]].join(",");
+  const date = new Date().toISOString().slice(0, 10);
+  apiDownload(`/export/${c.id}`, `respirawatch-${c.id}-${date}.csv`).catch(() => {
+    window.alert("Gagal mengunduh CSV. Coba lagi.");
   });
-  const csv = ["tanggal,kasus,aqi", ...rows].join("\n");
-  const url = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = `klaster-${c.id}.csv`;
-  a.click();
-  URL.revokeObjectURL(url);
 }
 
-export function StageStepper({ clusterId }: { clusterId: string }) {
-  const [stage, setStage] = useClusterStage(clusterId);
+export function StageStepper({ clusterId, fallback = 0 }: { clusterId: string; fallback?: number }) {
+  const [stage, setStage] = useClusterStage(clusterId, fallback);
   return (
     <div role="radiogroup" aria-label="Tahap penanganan" className="grid grid-cols-4 gap-2 rounded-[20px] bg-mint p-1.5">
       {CLUSTER_STAGES.map((label, i) => {
@@ -62,12 +56,29 @@ export function ClusterDetailBody({
   className = "",
   wide = false,
 }: {
-  cluster: Cluster;
+  cluster: Cluster & { kelurahanId?: string };
   className?: string;
-  /** two-column arrangement on desktop (full page). The dashboard side panel keeps one column. */
   wide?: boolean;
 }) {
-  const level = LEVEL_STYLE[cluster.level];
+  const [extras, setExtras] = useState<ClusterExtras | null>(null);
+
+  useEffect(() => {
+    if (cluster.id === "none") return;
+    let alive = true;
+    loadClusterExtras(cluster)
+      .then((e) => {
+        if (alive) setExtras(e);
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, [cluster.id]);
+
+  const c: Cluster = extras ? { ...cluster, ...extras } : cluster;
+  const level = LEVEL_STYLE[c.level];
+  const rentan = c.vulnerablePct >= 0 ? ` • ${c.vulnerablePct}% Rentan` : "";
+
   return (
     <div
       className={`stagger-in flex flex-col gap-5 ${
@@ -75,13 +86,13 @@ export function ClusterDetailBody({
       } ${className}`}
     >
       <AqiHero
-        title={cluster.name}
-        subtitle={`${cluster.reports} Laporan ${DISEASE_LABEL[cluster.disease]} • ${cluster.vulnerablePct}% Rentan`}
-        aqi={cluster.aqi}
-        badge={{ label: level.label, icon: LEVEL_ICON[cluster.level] }}
+        title={c.name}
+        subtitle={`${c.reports} Laporan ${DISEASE_LABEL[c.disease]}${rentan}`}
+        aqi={c.aqi}
+        badge={{ label: level.label, icon: LEVEL_ICON[c.level] }}
       />
 
-      <StageStepper clusterId={cluster.id} />
+      <StageStepper clusterId={c.id} fallback={c.stage} />
 
       <section className={`rounded-card border border-line bg-white p-5 ${wide ? "lg:col-start-2 lg:row-span-2 lg:row-start-1" : ""}`}>
         <div className="flex items-center justify-between gap-3">
@@ -91,12 +102,12 @@ export function ClusterDetailBody({
             Dibuat AI
           </span>
         </div>
-        <TrendChart cases={cluster.cases7d} aqi={cluster.aqi7d} className="mt-4" />
-        <p className="t-body mt-3 text-ink-soft">{cluster.summary}</p>
+        <TrendChart cases={c.cases7d} aqi={c.aqi7d} className="mt-4" />
+        <p className="t-body mt-3 text-ink-soft">{c.summary}</p>
       </section>
 
       <div className={`grid grid-cols-2 gap-3 print:hidden ${wide ? "lg:col-span-2" : ""}`}>
-        <PrimaryButton variant="outline" onClick={() => exportCsv(cluster)}>
+        <PrimaryButton variant="outline" disabled={c.id === "none"} onClick={() => exportCsv(c)}>
           Ekspor CSV
         </PrimaryButton>
         <PrimaryButton onClick={() => window.print()}>
