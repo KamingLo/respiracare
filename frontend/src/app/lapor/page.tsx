@@ -192,10 +192,10 @@ export default function LaporGejala() {
       <form
         id="report-form"
         onSubmit={continueReport}
-        className="grid gap-4 lg:grid-cols-[minmax(0,0.95fr)_minmax(0,1.05fr)] lg:items-stretch lg:gap-5"
+        className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,0.95fr)_minmax(0,1.05fr)] lg:items-stretch lg:gap-5"
       >
-        <div className="flex flex-col gap-3">
-          <section className="flex flex-col gap-2 rounded-card border border-line bg-white p-4 lg:p-5">
+        <div className="flex min-w-0 flex-col gap-3">
+          <section className="flex min-w-0 flex-col gap-2 rounded-card border border-line bg-white p-4 lg:p-5">
             <h2 className="t-section">Jenis gejala</h2>
             <div className="grid grid-cols-2 gap-3">
               {DISEASES.map((disease) => (
@@ -215,8 +215,8 @@ export default function LaporGejala() {
             <p className="sr-only">Kategori terpilih: {DISEASE_LABEL[draft.disease]}</p>
           </section>
 
-          <section className="grid gap-2 rounded-card border border-line bg-white p-4 sm:grid-cols-2 lg:p-4">
-            <label className="flex flex-col gap-2">
+          <section className="grid min-w-0 gap-2 rounded-card border border-line bg-white p-4 sm:grid-cols-2 lg:p-4">
+            <label className="flex min-w-0 flex-col gap-2">
               <span className="t-chip">Usia yang mengalami</span>
               <select
                 value={draft.ageGroup}
@@ -224,12 +224,12 @@ export default function LaporGejala() {
                   const ageGroup = AGE_GROUPS.find((item) => item.id === event.target.value);
                   if (ageGroup) update({ ageGroup: ageGroup.id });
                 }}
-                className="t-body h-10 rounded-2xl border border-line bg-surface px-3 text-ink"
+                className="t-body h-10 w-full min-w-0 rounded-2xl border border-line bg-surface px-3 text-ink"
               >
                 {AGE_GROUPS.map((group) => <option key={group.id} value={group.id}>{group.label}</option>)}
               </select>
             </label>
-            <label className="flex flex-col gap-2">
+            <label className="flex min-w-0 flex-col gap-2">
               <span className="t-chip">Jumlah orang sakit</span>
               <input
                 type="number"
@@ -237,15 +237,15 @@ export default function LaporGejala() {
                 step={1}
                 value={draft.count}
                 onChange={(event) => update({ count: Math.max(1, Number.parseInt(event.target.value, 10) || 1) })}
-                className="t-body h-10 rounded-2xl border border-line bg-surface px-3 text-ink"
+                className="t-body h-10 w-full min-w-0 rounded-2xl border border-line bg-surface px-3 text-ink"
               />
             </label>
           </section>
 
-          <section className="flex flex-col gap-1.5 rounded-card border border-line bg-white p-4 lg:p-4">
+          <section className="flex min-w-0 flex-col gap-1.5 rounded-card border border-line bg-white p-4 lg:p-4">
             <h2 className="t-section">Lokasi kejadian</h2>
             <div className="grid gap-2 sm:grid-cols-2">
-              <label className="flex items-center gap-2 rounded-2xl border border-line bg-surface px-3 py-1.5">
+              <label className="flex min-w-0 items-center gap-2 rounded-2xl border border-line bg-surface px-3 py-1.5">
                 <input
                   type="radio"
                   name="locationMode"
@@ -256,7 +256,7 @@ export default function LaporGejala() {
                 <MapPin size={18} className="shrink-0 text-brand" aria-hidden="true" />
                 <span className="t-label">Lokasi perangkat</span>
               </label>
-              <label className="flex items-center gap-2 rounded-2xl border border-line bg-surface px-3 py-1.5">
+              <label className="flex min-w-0 items-center gap-2 rounded-2xl border border-line bg-surface px-3 py-1.5">
                 <input
                   type="radio"
                   name="locationMode"
@@ -272,7 +272,7 @@ export default function LaporGejala() {
               value={kel?.id ?? ""}
               disabled={loading || kels.length === 0}
               onChange={(event) => update({ kelurahanId: event.target.value })}
-              className="t-body h-10 rounded-2xl border border-line bg-white px-3 text-ink disabled:opacity-60"
+              className="t-body h-10 w-full min-w-0 truncate rounded-2xl border border-line bg-white px-3 text-ink disabled:opacity-60"
             >
               {kels.length === 0 && <option value="">{loading ? "Memuat kelurahan…" : "Kelurahan belum tersedia"}</option>}
               {kels.map((item) => <option key={item.id} value={item.id}>{item.name} • Kec. {item.kecamatan}</option>)}
@@ -284,7 +284,7 @@ export default function LaporGejala() {
             </p>
           </section>
 
-          <section className="flex flex-col gap-2 rounded-card border border-line bg-white p-4 lg:p-4">
+          <section className="flex min-w-0 flex-col gap-2 rounded-card border border-line bg-white p-4 lg:p-4">
             <h2 className="t-section">Pilih gejala yang dialami</h2>
             <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
               {SYMPTOMS.map((symptom) => {
@@ -295,7 +295,7 @@ export default function LaporGejala() {
                     type="button"
                     aria-pressed={selected}
                     onClick={() => toggleSymptom(symptom.id)}
-                    className={`flex min-h-[76px] flex-col items-center justify-center gap-1 rounded-2xl border-2 px-2 py-1.5 text-center transition-colors lg:min-h-[80px] ${
+                    className={`flex min-h-[76px] min-w-0 flex-col items-center justify-center gap-1 rounded-2xl border-2 px-2 py-1.5 text-center transition-colors lg:min-h-[80px] ${
                       selected ? "border-brand bg-mint text-brand-deep" : "border-line bg-white text-ink-soft hover:bg-surface"
                     }`}
                   >
@@ -310,7 +310,7 @@ export default function LaporGejala() {
           </section>
         </div>
 
-        <section className="flex flex-col gap-3 rounded-card border border-line bg-white p-4 lg:p-5">
+        <section className="flex min-w-0 flex-col gap-3 rounded-card border border-line bg-white p-4 lg:p-5">
           <div>
             <h2 className="t-section">Deskripsi gejala</h2>
             <p className="t-body mt-1 text-ink-soft">
