@@ -35,11 +35,20 @@ import {
   SOCKET_EVENTS,
   type SocketClusterItem,
 } from '../config/socket.js';
+const parsedClusterMaxDistanceKm = Number(process.env.CLUSTER_MAX_DISTANCE_KM);
+const parsedClusterMinPoints = Number(process.env.CLUSTER_MIN_POINTS);
+
 export const CLUSTER_TIME_WINDOW_HOURS = 72;
 export const CLUSTER_CRON_SCHEDULE = '* * * * *';
-export const DBSCAN_MAX_DISTANCE_KM = 0.5;
+export const DBSCAN_MAX_DISTANCE_KM =
+  Number.isFinite(parsedClusterMaxDistanceKm) && parsedClusterMaxDistanceKm > 0
+    ? parsedClusterMaxDistanceKm
+    : 0.5;
 export const DBSCAN_MAX_DISTANCE_METERS = DBSCAN_MAX_DISTANCE_KM * 1000;
-export const DBSCAN_MIN_POINTS = 5;
+export const DBSCAN_MIN_POINTS =
+  Number.isInteger(parsedClusterMinPoints) && parsedClusterMinPoints >= 2
+    ? parsedClusterMinPoints
+    : 5;
 export const CLUSTER_CATEGORIES: readonly ClusterCategory[] = ['ispa', 'diare'] as const;
 export const MAP_CACHE_PATTERNS: readonly string[] = ['map_cache:*', 'map:public:*'] as const;
 export const CLUSTER_LIST_CACHE_PREFIX = 'clusters:list';

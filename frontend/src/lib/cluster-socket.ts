@@ -22,6 +22,7 @@ export function useClusterSocket(onChange: () => void, onUnauthorized: () => voi
       timer = setTimeout(() => change.current(), 400);
     };
     const socket = io(SOCKET_URL, { auth: { token }, reconnectionDelayMax: 10_000 });
+    socket.on("report:new", refresh);
     socket.on("cluster:detected", refresh);
     socket.on("cluster:updated", refresh);
     socket.on("connect", refresh); // mengejar ketertinggalan setelah putus-sambung

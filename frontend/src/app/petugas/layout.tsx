@@ -22,7 +22,7 @@ function Shell({ children }: { children: ReactNode }) {
   const router = useRouter();
   const pathname = usePathname();
   const logout = useLogout();
-  const { officer, active, setActiveId, setFilter, clusters } = useDashboard();
+  const { officer, active, activeReport, setActiveId, setFilter, clusters, reports, unmappedCount } = useDashboard();
 
   return (
     <div className="min-h-dvh lg:h-dvh lg:overflow-hidden print:h-auto print:overflow-visible">
@@ -56,6 +56,26 @@ function Shell({ children }: { children: ReactNode }) {
             </ul>
           </nav>
 
+          <section aria-labelledby="ringkasan-laporan" className="flex flex-col gap-2">
+            <h2 id="ringkasan-laporan" className="t-chip text-ink-soft">
+              Ringkasan Laporan Masuk
+            </h2>
+            <Link
+              href="/petugas/laporan"
+              className="flex items-center justify-between gap-3 rounded-2xl border-2 border-line bg-surface p-3 transition-colors hover:border-brand"
+            >
+              <span className="min-w-0">
+                <span className="t-tile block">{reports.length} Laporan Warga</span>
+                <span className="t-label block text-ink-soft">
+                  {officer.role === "admin" && unmappedCount > 0
+                    ? `${unmappedCount} belum terpetakan`
+                    : "Tampil di peta & daftar"}
+                </span>
+              </span>
+              <FileText size={18} className="shrink-0 text-brand" aria-hidden="true" />
+            </Link>
+          </section>
+
           <section aria-labelledby="klaster-aktif" className="flex flex-col gap-2">
             <h2 id="klaster-aktif" className="t-chip text-ink-soft">
               {clusters.length} Klaster Aktif (72 Jam)
@@ -63,7 +83,7 @@ function Shell({ children }: { children: ReactNode }) {
             {clusters.map((c) => {
               const Icon = LEVEL_ICON[c.level];
               const s = LEVEL_STYLE[c.level];
-              const on = c.id === active.id;
+              const on = !activeReport && c.id === active.id;
               return (
                 <button
                   key={c.id}

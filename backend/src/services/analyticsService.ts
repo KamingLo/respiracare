@@ -691,6 +691,10 @@ export const getAreaRiskScoreMap = async (
   return computeAllGridRiskScoresBatch();
 };
 
+export const invalidateRiskScoreCaches = async (): Promise<void> => {
+  await deleteCache(RISK_SCORE_MAP_JSON_KEY, RISK_SCORE_HASH_KEY);
+};
+
 export const buildNasaFirmsCacheKey = (
   bbox: string,
   source: string,

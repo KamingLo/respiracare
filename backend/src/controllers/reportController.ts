@@ -1,6 +1,7 @@
 import type { Request, Response } from 'express';
 import {
   createCitizenReport,
+  getOfficerMapData,
   getPublicMapData,
   listOfficerReports,
   updateOfficerReportStatus,
@@ -76,6 +77,25 @@ export const updateOfficerReportStatusController = async (
       error,
       'ReportController.updateOfficerReportStatus',
       'Gagal memperbarui status laporan.'
+    );
+  }
+};
+
+export const getOfficerMap = async (req: Request, res: Response): Promise<void> => {
+  try {
+    const filter = req.query as OfficerReportFilter;
+    const mapData = await getOfficerMapData(
+      req.officer?.officerId ?? '',
+      filter
+    );
+
+    sendSuccess(res, mapData, 'Data peta laporan petugas berhasil dimuat.', 200);
+  } catch (error) {
+    handleControllerError(
+      res,
+      error,
+      'ReportController.getOfficerMap',
+      'Gagal memuat data peta laporan petugas.'
     );
   }
 };
